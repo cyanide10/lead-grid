@@ -8,7 +8,8 @@ import { FiPhone, FiCopy, FiCheck, FiExternalLink, FiSend } from 'react-icons/fi
 import { useNavigate } from 'react-router-dom';
 import { toaster } from '@/components/ui/toaster';
 import { PhoneVerificationDialog } from './PhoneVerificationDialog';
-import api from '@/lib/apiClient';
+import { getErrorMessage } from '@/utils/errorHandling';
+import { telegramService } from '../services/telegram.service';
 
 interface VerificationInfo {
   phoneNumber: string;
@@ -43,7 +44,7 @@ export const TelegramLinkButton = () => {
 
   const handleVerifyNow = () => {
     if (verificationInfo) {
-      navigate(`/verify-telegram?code=${verificationInfo.code}&phone=${verificationInfo.phoneNumber}`);
+      navigate(`/verify-telegram?${new URLSearchParams({ code: verificationInfo.code, phone: verificationInfo.phoneNumber })}`);
     }
   };
 
@@ -82,29 +83,26 @@ export const TelegramLinkButton = () => {
   const handleGenerateAuthCode = async () => {
     setIsLoadingCode(true);
     try {
-      const response = await api.get<any>('/api/telegram/generate-link/');
-      
-      if (response.auth_code) {
-        setAuthCodeInfo({
-          authCode: response.auth_code,
-          botUsername: response.bot_username || 'LeadGrid_bot',
-          telegramLink: response.telegram_link,
-          expiresIn: response.expires_in || 300,
-        });
-        toaster.create({
-          title: 'Authentication Code Generated!',
-          description: `Code valid for ${Math.floor((response.expires_in || 300) / 60)} minutes`,
-          type: 'success',
-          duration: 5000,
-        });
-      } else {
-        throw new Error(response.error || 'Failed to generate code');
-      }
-    } catch (error: any) {
+      const link = await telegramService.generateLink();
+      const expiresIn = link.expires_in || 300;
+
+      setAuthCodeInfo({
+        authCode: link.auth_code,
+        botUsername: link.bot_username || 'LeadGrid_bot',
+        telegramLink: link.telegram_link,
+        expiresIn,
+      });
+      toaster.create({
+        title: 'Authentication Code Generated!',
+        description: `Code valid for ${Math.floor(expiresIn / 60)} minutes`,
+        type: 'success',
+        duration: 5000,
+      });
+    } catch (error) {
       console.error('Error generating auth code:', error);
       toaster.create({
         title: 'Error',
-        description: error.errors?.detail?.[0] || error.message || 'Failed to generate authentication code',
+        description: getErrorMessage(error, 'Failed to generate authentication code'),
         type: 'error',
         duration: 5000,
       });

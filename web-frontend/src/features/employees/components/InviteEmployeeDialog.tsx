@@ -23,7 +23,7 @@ import {
   DialogActionTrigger,
 } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
-import { Toaster, toaster } from '@/components/ui/toaster';
+import { toaster } from '@/components/ui/toaster';
 import { employeeService, type InviteEmployeeRequest } from '@/services';
 import { FiCopy, FiCheck } from 'react-icons/fi';
 
@@ -135,7 +135,6 @@ export const InviteEmployeeDialog = ({ isOpen, onClose, onSuccess }: InviteEmplo
 
   return (
     <>
-      <Toaster />
       <DialogRoot 
         open={isOpen} 
         onOpenChange={(e) => !e.open && handleClose()}

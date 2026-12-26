@@ -10,7 +10,7 @@ import too.good.crm.data.safeApiCall
  * Handles all vendor-related data operations
  */
 class VendorRepository {
-    private val apiService = ApiClient.vendorApiService
+    private val apiService get() = ApiClient.vendorApiService
     
     /**
      * Get all vendors with optional filters

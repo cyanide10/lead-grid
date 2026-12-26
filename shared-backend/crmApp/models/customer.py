@@ -1,7 +1,7 @@
 """
 Customer management models.
 """
-from django.db import models
+from django.db import models, transaction
 from .base import TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, StatusMixin
 
 
@@ -99,6 +99,7 @@ class Customer(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Stat
         ('prospect', 'Prospect'),
         ('vip', 'VIP'),
     ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     
     # Primary organization (backward compatibility - first vendor the customer signed up with)
     organization = models.ForeignKey(
@@ -176,6 +177,22 @@ class Customer(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Stat
         if self.first_name and self.last_name:
             return f"{self.first_name} {self.last_name}"
         return self.name
+    
+    @transaction.atomic
+    def remove_from(self, organization):
+        """
+        Delete the customer for an organization. If they are a customer of others, too, they only
+        lose their link to this one: deleting them would also delete their orders from the others.
+        """
+        other_link = self.customer_organizations.exclude(organization=organization).first()
+        if not other_link:
+            self.delete()
+            return
+        self.customer_organizations.filter(organization=organization).delete()
+        if self.organization_id == organization.id:
+            self.organization = other_link.organization
+            self.assigned_to = other_link.assigned_employee
+            self.save()
     
     def save(self, *args, **kwargs):
         """Override save to sync names and create user profile."""

@@ -2,10 +2,12 @@
 Customer related serializers
 """
 
+from django.db.models import Q, Sum
 from rest_framework import serializers
-from crmApp.models import Customer, CustomerOrganization, UserProfile
+from crmApp.models import Customer, CustomerOrganization, Deal, Employee, User
 from .employee import EmployeeListSerializer
 from .auth import UserSerializer, UserProfileSerializer
+from .mixins import FullAnswerMixin, RelatedIdField
 
 
 class CustomerOrganizationSerializer(serializers.ModelSerializer):
@@ -30,11 +32,24 @@ class CustomerOrganizationSerializer(serializers.ModelSerializer):
         return None
 
 
-class CustomerListSerializer(serializers.ModelSerializer):
+class CustomerValueMixin(serializers.Serializer):
+    total_value = serializers.SerializerMethodField()
+    
+    def get_total_value(self, obj):
+        """
+        The value of the customer's won deals, and of those of the lead they were converted from.
+        Without any, the estimated value of that lead.
+        """
+        lead = obj.converted_from_lead
+        deals = Q(customer=obj) | Q(lead=lead) if lead else Q(customer=obj)
+        total = Deal.objects.filter(deals, is_won=True).aggregate(total=Sum('value'))['total']
+        return float(total or (lead and lead.estimated_value) or 0)
+
+
+class CustomerListSerializer(CustomerValueMixin, serializers.ModelSerializer):
     """Lightweight serializer for customer lists"""
     assigned_to_name = serializers.SerializerMethodField()
     full_name = serializers.SerializerMethodField()
-    total_value = serializers.SerializerMethodField()
     organization = serializers.CharField(source='company_name', read_only=True)  # Alias for frontend compatibility
     zip_code = serializers.CharField(source='postal_code', read_only=True)  # Alias for frontend compatibility
     user_id = serializers.IntegerField(source='user.id', read_only=True, allow_null=True)  # For Jitsi calls
@@ -58,45 +73,15 @@ class CustomerListSerializer(serializers.ModelSerializer):
         if obj.first_name and obj.last_name:
             return f"{obj.first_name} {obj.last_name}"
         return obj.name
-    
-    def get_total_value(self, obj):
-        """Calculate total value from won deals linked to customer or converted lead"""
-        from django.db.models import Sum, Q
-        from crmApp.models import Deal
-        
-        # Build query to find all won deals for this customer
-        # Deals can be linked directly to customer OR to the lead that was converted to this customer
-        query = Q(is_won=True)
-        
-        # Add customer filter
-        customer_filter = Q(customer=obj)
-        
-        # Add lead filter if customer was converted from a lead
-        if obj.converted_from_lead:
-            lead_filter = Q(lead=obj.converted_from_lead)
-            query = query & (customer_filter | lead_filter)
-        else:
-            query = query & customer_filter
-        
-        # Sum values from all matching deals
-        total = Deal.objects.filter(query).aggregate(total=Sum('value'))['total']
-        deal_total = float(total) if total else 0.0
-        
-        # If no deals found and customer was converted from a lead, use lead's estimated_value
-        if deal_total == 0.0 and obj.converted_from_lead and obj.converted_from_lead.estimated_value:
-            return float(obj.converted_from_lead.estimated_value)
-        
-        return deal_total
 
 
-class CustomerSerializer(serializers.ModelSerializer):
+class CustomerSerializer(CustomerValueMixin, serializers.ModelSerializer):
     """Full customer serializer"""
     user = UserSerializer(read_only=True)
     user_profile = UserProfileSerializer(read_only=True)
     assigned_to = EmployeeListSerializer(read_only=True)
     converted_from_lead = serializers.SerializerMethodField()
     full_name = serializers.SerializerMethodField()
-    total_value = serializers.SerializerMethodField()
     customer_type_display = serializers.CharField(source='get_customer_type_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     zip_code = serializers.CharField(source='postal_code', required=False, allow_null=True)  # Alias for frontend compatibility
@@ -126,35 +111,6 @@ class CustomerSerializer(serializers.ModelSerializer):
     def get_full_name(self, obj):
         return obj.full_name
     
-    def get_total_value(self, obj):
-        """Calculate total value from won deals linked to customer or converted lead"""
-        from django.db.models import Sum, Q
-        from crmApp.models import Deal
-        
-        # Build query to find all won deals for this customer
-        # Deals can be linked directly to customer OR to the lead that was converted to this customer
-        query = Q(is_won=True)
-        
-        # Add customer filter
-        customer_filter = Q(customer=obj)
-        
-        # Add lead filter if customer was converted from a lead
-        if obj.converted_from_lead:
-            lead_filter = Q(lead=obj.converted_from_lead)
-            query = query & (customer_filter | lead_filter)
-        else:
-            query = query & customer_filter
-        
-        # Sum values from all matching deals
-        total = Deal.objects.filter(query).aggregate(total=Sum('value'))['total']
-        deal_total = float(total) if total else 0.0
-        
-        # If no deals found and customer was converted from a lead, use lead's estimated_value
-        if deal_total == 0.0 and obj.converted_from_lead and obj.converted_from_lead.estimated_value:
-            return float(obj.converted_from_lead.estimated_value)
-        
-        return deal_total
-    
     def get_converted_from_lead(self, obj):
         if obj.converted_from_lead:
             lead = obj.converted_from_lead
@@ -167,10 +123,12 @@ class CustomerSerializer(serializers.ModelSerializer):
         return None
 
 
-class CustomerCreateSerializer(serializers.ModelSerializer):
+class CustomerCreateSerializer(FullAnswerMixin, serializers.ModelSerializer):
     """Serializer for creating customers"""
-    user_id = serializers.IntegerField(required=False, allow_null=True)
-    assigned_to_id = serializers.IntegerField(required=False, allow_null=True)
+    answer_serializer = CustomerSerializer
+    
+    user_id = RelatedIdField(User, required=False, allow_null=True)
+    assigned_to_id = RelatedIdField(Employee, required=False, allow_null=True)
     zip_code = serializers.CharField(source='postal_code', required=False, allow_null=True)  # Alias for frontend compatibility
     organization = serializers.IntegerField(required=False, write_only=True)  # Accept but don't require organization from frontend
     
@@ -299,22 +257,19 @@ class CustomerCreateSerializer(serializers.ModelSerializer):
         
         # If user_id is provided, use it
         if user_id:
-            from crmApp.models import User
             customer.user = User.objects.get(id=user_id)
         # Otherwise, try to auto-link based on email
         elif validated_data.get('email'):
-            from crmApp.models import User
             try:
                 # Try to find a user with matching email
                 matching_user = User.objects.filter(email__iexact=validated_data['email']).first()
                 if matching_user:
                     customer.user = matching_user
-            except Exception as e:
+            except Exception:
                 # If auto-linking fails, just continue without linking
                 pass
         
         if assigned_to_id:
-            from crmApp.models import Employee
             customer.assigned_to = Employee.objects.get(id=assigned_to_id)
         
         customer.save()  # This will auto-create UserProfile

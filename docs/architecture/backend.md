@@ -12,18 +12,19 @@ shared-backend/
 ├── telegram_poller.py                  Local Telegram bot without a public URL
 ├── setup_telegram_webhook.*            Register the Telegram webhook
 ├── mcp_server.py, mcp_tools/           MCP server and its tools
+├── tests/                              Automated tests
 ├── crmAdmin/                           Settings, root URLs, ASGI/WSGI entry points
 └── crmApp/
     ├── models/          Database models
     ├── serializers/     Validation and JSON output
     ├── viewsets/        API endpoints
-    │   └── mixins/      Organization filtering, permission checks, audit, Linear sync
+    │   └── mixins/      Organization filtering, permission checks, shared filters and actions
     ├── views/           Endpoints that aren't viewsets (client issues, webhooks, Pusher auth)
     ├── services/        Business logic and integrations
     ├── consumers/       WebSocket consumer for call notifications
-    ├── middleware/      Organization context
+    ├── middleware/      Who is making a change, for the audit log
     ├── signals/         Audit logging
-    ├── utils/           Profile and permission helpers, Telegram formatting
+    ├── utils/           Profile and permission helpers, shared queries, Telegram formatting
     └── management/      manage.py commands
 ```
 
@@ -31,25 +32,34 @@ shared-backend/
 
 ## Conventions
 
-- **Viewsets stay thin.** Put logic that more than one endpoint needs in `services/`.
-- **Limit every query to the active organization.** Use `OrganizationFilterMixin`.
-- **Check permissions on writes** with `PermissionCheckMixin.check_permission(request, resource, action)`, using singular resource names such as `customer`.
-- **Read the profile from the database, not from the middleware.** `OrganizationContextMiddleware` runs before token authentication, so for token requests `request.user.active_profile` isn't set. `PermissionCheckMixin` handles this.
+- **Viewsets stay thin.** Put logic that more than one endpoint, assistant tool or bot command needs in `services/`.
+- **Limit every query to the active organization.** Use `OrganizationFilterMixin`. It hides everything from customers unless you set `visible_to_customers`.
+- **Check permissions on writes.** Add `ResourcePermissionMixin` and set `resource`, using a singular name such as `customer`. It checks every action that isn't a `GET`. `MemberResourceMixin` does the same for what all members of an organization can see, such as employees.
+- **Get the active profile with `get_user_active_profile(user)`** from `utils/profile_context.py`. The middleware can't know it, because token authentication happens later.
+- **Answer with the whole record** after creating or changing one: add `FullAnswerMixin` to the serializer. The Android app relies on it.
+- **Only accept related records of the same organization:** add `SameOrganizationMixin` to the serializer, and use `RelatedIdField` for fields such as `assigned_to_id`.
+- **Test who can't do it** in `tests/test_access.py`.
+- Choose serializers per action with `ActionSerializerMixin` instead of writing `get_serializer_class`.
 - Errors go through `crmApp.exceptions.custom_exception_handler`, and lists are paginated at 25 per page.
 
 ## Services
 
 | Service | Purpose |
 |---|---|
-| `auth_service`, `jwt_service` | Registration, login, token claims |
-| `rbac_service` | Permission checks, roles |
-| `customer_service`, `lead_service`, `deal_service` | CRM logic, including lead conversion |
+| `jwt_service` | Tokens and their claims |
+| `rbac_service` | Permission checks, roles, default permissions |
+| `sales_pipeline` | Stages, moving and closing leads and deals, converting leads to customers |
+| `issue_tracking` | What happens when an issue changes: Linear and notifications |
+| `employee_invitation` | Inviting employees |
+| `activity_feed` | Activities, audit log and calls as one list |
 | `message_service`, `pusher_service` | Messaging and real-time events |
-| `gemini_service`, `mcp_proxy` | AI assistant (`mcp_proxy` is unused) |
+| `gemini_service`, `gemini/` | AI assistant: the conversation, and its prompt and tools |
 | `telegram_service`, `telegram_auth_service`, `telegram_rbac_service` | Telegram bot |
 | `sms_service` | Twilio SMS |
 | `linear_service`, `issue_linear_service` | Linear sync |
 | `jitsi_service` | Calls and presence |
+
+`auth_service`, `customer_service`, `lead_service`, `deal_service` and `mcp_proxy` aren't used; see [Known issues](../known-issues.md#code-to-remove).
 
 ## Management commands
 
@@ -72,4 +82,10 @@ Run with `python manage.py <command>`. Add `--help` for options.
 
 ## Tests
 
-There are none: `crmApp/tests.py` is empty. The old root-level `test_*.py` files were manual scripts tied to specific users in one developer's database, and have been removed.
+```powershell
+python manage.py test tests
+```
+
+They cover accounts, permissions, invitations, sales, orders, issues, messages, calls, analytics, the audit log, the assistant's tools and the Telegram bot, and take a few seconds. Nothing is sent over the network.
+
+`tests/base.py` has the sample data: two organizations, each with an owner, and one of them with an employee and a customer. Start a test class from `CrmTestCase` and send requests with `self.as_user(self.owner)`.

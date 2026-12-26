@@ -1,6 +1,5 @@
 package too.good.crm.data.api
 
-import retrofit2.Response
 import retrofit2.http.*
 import com.google.gson.annotations.SerializedName
 
@@ -23,7 +22,7 @@ interface UserContextApiService {
     @GET("user-context/permissions/")
     suspend fun getPermissions(
         @Query("organization") organizationId: Int
-    ): Response<UserPermissionsResponse>
+    ): UserPermissionsResponse
 }
 
 /**

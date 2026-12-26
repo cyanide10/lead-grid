@@ -1,110 +1,53 @@
 /**
  * Video Call Helpers
- * Helper functions for initiating video calls from anywhere in the app
+ * Start a call from anywhere in the app. The call window opens by itself (see VideoCallManager).
  */
-
-import { videoService } from '../services/video.service';
+import { videoService } from '@/services/video.service';
 import { toaster } from '@/components/ui/toaster';
-import type { CallType } from '../types/video.types';
+import type { VideoCallSession } from '@/types/video.types';
+import { getErrorMessage } from './errorHandling';
 
-/**
- * Initiate a video call to a user
- * @param recipientId - ID of the user to call
- * @param callType - Type of call ('video' or 'audio')
- * @returns Promise that resolves when call is initiated
- */
-export const initiateCall = async (
-  recipientId: number,
-  callType: CallType = 'video'
+/** Tell the user how it went. Errors are passed on, for the caller to stop what it is doing. */
+const startCall = async (
+  start: () => Promise<VideoCallSession>,
+  description: (call: VideoCallSession) => string,
+  failure: string
 ): Promise<void> => {
   try {
-    console.log(`[VideoCall] Initiating ${callType} call to user ${recipientId}`);
-    
-    const callSession = await videoService.initiateCall(recipientId, callType);
-    
-    console.log('[VideoCall] Call initiated successfully:', callSession);
-    
-    toaster.create({
-      title: 'Call Initiated',
-      description: `${callType === 'video' ? 'Video' : 'Audio'} call started to ${callSession.recipient_name || 'user'}`,
-      type: 'success',
-      duration: 3000,
-    });
-  } catch (error: any) {
-    console.error('[VideoCall] Failed to initiate call:', error);
-    
-    const errorMessage = error.response?.data?.error || 
-                        error.response?.data?.message || 
-                        'Failed to initiate call. Please try again.';
-    
+    const call = await start();
+    toaster.create({ title: 'Call Initiated', description: description(call), type: 'success', duration: 3000 });
+  } catch (error) {
+    console.error('Failed to initiate call:', error);
     toaster.create({
       title: 'Call Failed',
-      description: errorMessage,
+      description: getErrorMessage(error, failure),
       type: 'error',
       duration: 5000,
     });
-    
     throw error;
   }
 };
 
-/**
- * Initiate a video call
- */
-export const initiateVideoCall = (recipientId: number) => 
-  initiateCall(recipientId, 'video');
+export const initiateVideoCall = (recipientId: number) =>
+  startCall(
+    () => videoService.initiateCall(recipientId, 'video'),
+    (call) => `Video call started to ${call.recipient_name || 'user'}`,
+    'Failed to initiate call. Please try again.'
+  );
+
+export const initiateAudioCall = (recipientId: number) =>
+  startCall(
+    () => videoService.initiateCall(recipientId, 'audio'),
+    (call) => `Audio call started to ${call.recipient_name || 'user'}`,
+    'Failed to initiate call. Please try again.'
+  );
 
 /**
- * Initiate an audio call
+ * @param displayName - The name to show, instead of the one that the server knows
  */
-export const initiateAudioCall = (recipientId: number) => 
-  initiateCall(recipientId, 'audio');
-
-/**
- * Initiate an audio call by looking up user by email
- * @param email - Email address of the user to call
- * @param displayName - Display name for better UX
- * @returns Promise that resolves when call is initiated
- */
-export const initiateAudioCallByEmail = async (
-  email: string,
-  displayName?: string
-): Promise<void> => {
-  try {
-    console.log(`[VideoCall] Looking up user by email: ${email}`);
-    
-    // Look up user by email via backend
-    const callSession = await videoService.initiateCallByEmail(email, 'audio');
-    
-    console.log('[VideoCall] Call initiated successfully:', callSession);
-    
-    // Dispatch custom event to trigger immediate poll in VideoCallManager
-    console.log('[VideoCall] Dispatching videoCallInitiated event');
-    const event = new CustomEvent('videoCallInitiated', { detail: callSession });
-    window.dispatchEvent(event);
-    console.log('[VideoCall] Event dispatched');
-    
-    toaster.create({
-      title: 'Call Initiated',
-      description: `Audio call started to ${displayName || callSession.recipient_name || 'user'}`,
-      type: 'success',
-      duration: 3000,
-    });
-  } catch (error: any) {
-    console.error('[VideoCall] Failed to initiate call:', error);
-    
-    const errorMessage = error.response?.data?.error || 
-                        error.response?.data?.message || 
-                        'Failed to initiate call. User may not be registered or available.';
-    
-    toaster.create({
-      title: 'Call Failed',
-      description: errorMessage,
-      type: 'error',
-      duration: 5000,
-    });
-    
-    throw error;
-  }
-};
-
+export const initiateAudioCallByEmail = (email: string, displayName?: string) =>
+  startCall(
+    () => videoService.initiateCallByEmail(email, 'audio'),
+    (call) => `Audio call started to ${displayName || call.recipient_name || 'user'}`,
+    'Failed to initiate call. User may not be registered or available.'
+  );

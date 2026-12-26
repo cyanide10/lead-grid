@@ -2,11 +2,12 @@
 Phone Verification Model
 Stores verification codes for phone number-based authentication
 """
+from datetime import timedelta
+
 from django.db import models
 from django.utils import timezone
-from datetime import timedelta
-import random
-import string
+from django.utils.crypto import get_random_string
+
 from .base import TimestampedModel
 
 
@@ -69,7 +70,7 @@ class PhoneVerification(TimestampedModel):
     @classmethod
     def generate_code(cls) -> str:
         """Generate a random 6-digit verification code."""
-        return ''.join([str(random.randint(0, 9)) for _ in range(6)])
+        return get_random_string(6, '0123456789')
     
     @classmethod
     def create_verification(cls, user, phone_number, telegram_chat_id=None):
@@ -104,9 +105,18 @@ class PhoneVerification(TimestampedModel):
             expires_at=expires_at
         )
     
+    @classmethod
+    def get_current(cls, phone_number):
+        """Get the newest verification for this number that isn't used or expired, or None."""
+        return cls.objects.filter(
+            phone_number=phone_number,
+            is_verified=False,
+            expires_at__gt=timezone.now()
+        ).first()
+    
     def verify(self, code: str) -> tuple[bool, str]:
         """
-        Verify the code.
+        Verify the code. Every try counts, so that nobody can guess it.
         
         Args:
             code: Verification code to check

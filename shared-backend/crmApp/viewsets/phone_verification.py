@@ -1,19 +1,38 @@
 """
 Phone Verification API Endpoints
 Handles phone number-based authentication for Telegram bot linking
+
+The code is also in the answer to the request for it, because the apps show it.
+So it proves who the user is, but not that the phone number is theirs.
 """
 import logging
+from urllib.parse import urlencode
+
+from django.conf import settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from django.conf import settings
 
-from crmApp.models import PhoneVerification, TelegramUser, User
+from crmApp.models import PhoneVerification
 from crmApp.services.sms_service import SMSService
+from crmApp.services.telegram_auth_service import TelegramAuthService
 
 logger = logging.getLogger(__name__)
+
+
+def _error(message):
+    return Response({'error': message}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _get_chat_id(request):
+    chat_id = request.data.get('telegram_chat_id')
+    try:
+        return int(chat_id) if chat_id else None
+    except (TypeError, ValueError) as e:
+        raise ValidationError({'telegram_chat_id': ['A valid integer is required.']}) from e
 
 
 @api_view(['POST'])
@@ -34,75 +53,46 @@ def send_verification_code(request):
     {
         "success": true,
         "message": "Verification code sent to +1234567890",
-        "expires_in": 900  # seconds
+        "phone_number": "+1234567890",
+        "expires_in": 900,  # seconds
+        "verification_id": 1,
+        "verification_code": "123456",
+        "verification_url": "http://localhost:5173/verify-telegram?code=123456&phone=%2B1234567890"
     }
     """
-    try:
-        user = request.user
-        phone_number = request.data.get('phone_number')
-        telegram_chat_id = request.data.get('telegram_chat_id')
-        
-        if not phone_number:
-            return Response(
-                {'error': 'Phone number is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Validate and normalize phone number
-        sms_service = SMSService()
-        is_valid, error_msg = sms_service.validate_phone_number(phone_number)
-        
-        if not is_valid:
-            return Response(
-                {'error': error_msg},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        normalized_phone = sms_service.normalize_phone_number(phone_number)
-        
-        # Create verification code
-        verification = PhoneVerification.create_verification(
-            user=user,
-            phone_number=normalized_phone,
-            telegram_chat_id=telegram_chat_id
-        )
-        
-        # Generate verification URL
-        base_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
-        verification_url = f"{base_url}/verify-telegram?code={verification.verification_code}&phone={normalized_phone}"
-        
-        # Send SMS
-        success, error_msg = sms_service.send_verification_code(
-            phone_number=normalized_phone,
-            code=verification.verification_code,
-            verification_url=verification_url
-        )
-        
-        if not success:
-            logger.error(f"Failed to send SMS to {normalized_phone}: {error_msg}")
-            # Still return success to user (code is created), but log the error
-            # In production, you might want to return an error if SMS fails
-        
-        logger.info(f"Verification code sent to {normalized_phone} for user {user.email}")
-        
-        expires_in = int((verification.expires_at - timezone.now()).total_seconds())
-        
-        return Response({
-            'success': True,
-            'message': f"Verification code sent to {normalized_phone}",
-            'phone_number': normalized_phone,
-            'expires_in': expires_in,
-            'verification_id': verification.id,
-            'verification_code': verification.verification_code,  # Include code for frontend display
-            'verification_url': verification_url,  # Include URL for frontend
-        })
-        
-    except Exception as e:
-        logger.error(f"Error sending verification code: {str(e)}", exc_info=True)
-        return Response(
-            {'error': 'Failed to send verification code', 'details': str(e)},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+    phone_number = str(request.data.get('phone_number') or '')
+    if not phone_number:
+        return _error('Phone number is required')
+    
+    sms_service = SMSService()
+    is_valid, error = sms_service.validate_phone_number(phone_number)
+    if not is_valid:
+        return _error(error)
+    phone_number = sms_service.normalize_phone_number(phone_number)
+    
+    verification = PhoneVerification.create_verification(
+        user=request.user,
+        phone_number=phone_number,
+        telegram_chat_id=_get_chat_id(request)
+    )
+    code = verification.verification_code
+    base_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+    verification_url = f"{base_url}/verify-telegram?{urlencode({'code': code, 'phone': phone_number})}"
+    
+    # Not an error for the user if it fails, because the apps show the code
+    sent, error = sms_service.send_verification_code(phone_number, code, verification_url)
+    if not sent:
+        logger.error(f"Failed to send SMS to {phone_number}: {error}")
+    
+    return Response({
+        'success': True,
+        'message': f"Verification code sent to {phone_number}",
+        'phone_number': phone_number,
+        'expires_in': int((verification.expires_at - timezone.now()).total_seconds()),
+        'verification_id': verification.id,
+        'verification_code': code,
+        'verification_url': verification_url,
+    })
 
 
 @api_view(['POST'])
@@ -110,6 +100,7 @@ def send_verification_code(request):
 def verify_phone_code(request):
     """
     Verify phone code and link Telegram account.
+    Only the last code that was sent to a number works, and there are 5 tries.
     
     POST /api/telegram/verify-phone-code/
     
@@ -128,112 +119,51 @@ def verify_phone_code(request):
         "telegram_user": {...}
     }
     """
-    try:
-        phone_number = request.data.get('phone_number')
-        verification_code = request.data.get('verification_code')
-        telegram_chat_id = request.data.get('telegram_chat_id')
-        
-        if not all([phone_number, verification_code]):
-            return Response(
-                {'error': 'Phone number and verification code are required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        if not telegram_chat_id:
-            return Response(
-                {'error': 'Telegram chat ID is required for linking'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Normalize phone number
-        sms_service = SMSService()
-        normalized_phone = sms_service.normalize_phone_number(phone_number)
-        
-        # Find verification record
-        verification = PhoneVerification.objects.filter(
-            phone_number=normalized_phone,
-            verification_code=verification_code,
-            is_verified=False,
-            expires_at__gt=timezone.now()
-        ).order_by('-created_at').first()
-        
-        if not verification:
-            return Response(
-                {'error': 'Invalid or expired verification code'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Verify code
-        success, message = verification.verify(verification_code)
-        
-        if not success:
-            return Response(
-                {'error': message},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Get or create TelegramUser
-        telegram_user, created = TelegramUser.objects.get_or_create(
-            chat_id=telegram_chat_id,
-            defaults={
-                'telegram_username': None,
-                'telegram_first_name': None,
-                'telegram_last_name': None,
-            }
-        )
-        
-        # Link to CRM user
-        telegram_user.authenticate(verification.user)
-        verification.telegram_user = telegram_user
-        verification.save(update_fields=['telegram_user'])
-        
-        # Set default profile if available
-        from crmApp.models import UserProfile
-        profiles = UserProfile.objects.filter(user=verification.user, status='active')
-        if profiles.exists() and not telegram_user.selected_profile:
-            telegram_user.selected_profile = profiles.first()
-            telegram_user.save(update_fields=['selected_profile'])
-        
-        logger.info(
-            f"Phone {normalized_phone} verified and linked to Telegram chat {telegram_chat_id} "
-            f"for user {verification.user.email}"
-        )
-        
-        # Prepare response
-        user_data = {
-            'id': verification.user.id,
-            'email': verification.user.email,
-            'full_name': verification.user.full_name,
-        }
-        
-        telegram_user_data = {
+    phone_number = request.data.get('phone_number')
+    code = request.data.get('verification_code')
+    if not all([phone_number, code]):
+        return _error('Phone number and verification code are required')
+    chat_id = _get_chat_id(request)
+    if not chat_id:
+        return _error('Telegram chat ID is required for linking')
+    
+    verification = PhoneVerification.get_current(SMSService.normalize_phone_number(str(phone_number)))
+    if not verification:
+        return _error('Invalid or expired verification code')
+    success, message = verification.verify(str(code))
+    if not success:
+        return _error(message)
+    
+    user = verification.user
+    telegram_user = TelegramAuthService.get_or_create_telegram_user(chat_id)
+    telegram_user.authenticate(user)
+    verification.telegram_user = telegram_user
+    verification.save(update_fields=['telegram_user'])
+    logger.info(f"Telegram chat {chat_id} linked to {user.email} with a phone number")
+    
+    return Response({
+        'success': True,
+        'message': 'Phone verified and Telegram account linked successfully',
+        'user': {
+            'id': user.id,
+            'email': user.email,
+            'full_name': user.full_name,
+        },
+        'telegram_user': {
             'chat_id': telegram_user.chat_id,
             'username': telegram_user.telegram_username,
             'full_name': telegram_user.full_name,
             'is_authenticated': telegram_user.is_authenticated,
-        }
-        
-        return Response({
-            'success': True,
-            'message': 'Phone verified and Telegram account linked successfully',
-            'user': user_data,
-            'telegram_user': telegram_user_data,
-        })
-        
-    except Exception as e:
-        logger.error(f"Error verifying phone code: {str(e)}", exc_info=True)
-        return Response(
-            {'error': 'Failed to verify code', 'details': str(e)},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+        },
+    })
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def check_verification_code(request):
     """
-    Check if verification code is valid (without verifying).
-    Used by frontend to pre-validate code format.
+    Check if a code was sent to this number, and how many tries are left. It doesn't
+    say if the given code is the right one, or anyone could find it out without a limit.
     
     GET /api/telegram/check-verification-code/?phone=+1234567890&code=123456
     
@@ -241,46 +171,24 @@ def check_verification_code(request):
     {
         "exists": true,
         "is_expired": false,
-        "remaining_attempts": 4
+        "remaining_attempts": 4,
+        "expires_at": "2026-01-01T12:00:00+00:00"
     }
     """
-    try:
-        phone_number = request.GET.get('phone')
-        code = request.GET.get('code')
-        
-        if not phone_number or not code:
-            return Response(
-                {'error': 'Phone number and code are required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        sms_service = SMSService()
-        normalized_phone = sms_service.normalize_phone_number(phone_number)
-        
-        verification = PhoneVerification.objects.filter(
-            phone_number=normalized_phone,
-            verification_code=code,
-            is_verified=False
-        ).order_by('-created_at').first()
-        
-        if not verification:
-            return Response({
-                'exists': False,
-                'is_expired': True,
-                'remaining_attempts': 0
-            })
-        
-        return Response({
-            'exists': True,
-            'is_expired': verification.is_expired,
-            'remaining_attempts': verification.max_attempts - verification.verification_attempts,
-            'expires_at': verification.expires_at.isoformat() if verification.expires_at else None,
-        })
-        
-    except Exception as e:
-        logger.error(f"Error checking verification code: {str(e)}", exc_info=True)
-        return Response(
-            {'error': 'Failed to check code', 'details': str(e)},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
-
+    phone_number = request.query_params.get('phone')
+    if not phone_number or not request.query_params.get('code'):
+        return _error('Phone number and code are required')
+    
+    verification = PhoneVerification.objects.filter(
+        phone_number=SMSService.normalize_phone_number(phone_number),
+        is_verified=False
+    ).first()
+    if not verification:
+        return Response({'exists': False, 'is_expired': True, 'remaining_attempts': 0})
+    
+    return Response({
+        'exists': True,
+        'is_expired': verification.is_expired,
+        'remaining_attempts': verification.max_attempts - verification.verification_attempts,
+        'expires_at': verification.expires_at.isoformat(),
+    })

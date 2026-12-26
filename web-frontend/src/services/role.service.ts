@@ -13,8 +13,18 @@ export interface Role {
   description?: string;
   is_system_role: boolean;
   is_active: boolean;
+  permission_count?: number;
+  user_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface RoleUser {
+  id: number;
+  email: string;
+  full_name: string;
+  /** Whether the user has the role through a role assignment or as an employee. */
+  source: 'user_role' | 'employee_role';
 }
 
 export interface Permission {
@@ -99,8 +109,8 @@ class RoleService {
   /**
    * Get users assigned to a role
    */
-  async getRoleUsers(roleId: number): Promise<any[]> {
-    const response = await api.get<{ users: any[] }>(API_CONFIG.ENDPOINTS.ROLES.USERS(roleId));
+  async getRoleUsers(roleId: number): Promise<RoleUser[]> {
+    const response = await api.get<{ users: RoleUser[] }>(API_CONFIG.ENDPOINTS.ROLES.USERS(roleId));
     return response.users;
   }
 
@@ -147,24 +157,11 @@ class RoleService {
    * Get all permissions (handles pagination automatically)
    */
   async getPermissions(): Promise<Permission[]> {
-    console.log('[RoleService] Fetching permissions from:', API_CONFIG.ENDPOINTS.PERMISSIONS.LIST);
-    
-    // Fetch with large page size to get all permissions at once
-    // Or we can disable pagination by adding ?page_size=1000
     const response = await api.get<any>(`${API_CONFIG.ENDPOINTS.PERMISSIONS.LIST}?page_size=1000`);
-    console.log('[RoleService] Raw API response:', response);
-    console.log('[RoleService] Response type:', typeof response);
-    console.log('[RoleService] Is array?', Array.isArray(response));
-    console.log('[RoleService] Has results?', 'results' in response);
-    
     if (response.results) {
-      console.log('[RoleService] Returning results array, count:', response.results.length);
-      console.log('[RoleService] Total count from API:', response.count);
       return response.results;
     }
-    const fallback = Array.isArray(response) ? response : [];
-    console.log('[RoleService] Returning fallback array, count:', fallback.length);
-    return fallback;
+    return Array.isArray(response) ? response : [];
   }
 
   /**

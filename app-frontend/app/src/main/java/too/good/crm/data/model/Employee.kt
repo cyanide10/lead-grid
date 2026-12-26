@@ -1,111 +1,192 @@
 package too.good.crm.data.model
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import too.good.crm.data.api.IdAdapter
 
 /**
- * Employee data model matching backend API
- * Endpoint: /api/employees/
+ * Employee model matching backend EmployeeListSerializer
+ * This is what the GET /api/employees/ endpoint returns
+ * 
+ * NOTE: Some fields may be null when fetched from list endpoint
+ * but are present when fetching a single employee
  */
 data class Employee(
     val id: Int,
-    val organization: Int?,
-    val code: String,
-    @SerializedName("first_name") val firstName: String,
-    @SerializedName("last_name") val lastName: String,
-    @SerializedName("full_name") val fullName: String?,
-    val email: String?,
-    val phone: String?,
-    @SerializedName("profile_image") val profileImage: String?,
-    val department: String?,
-    @SerializedName("job_title") val jobTitle: String?,
-    val role: Int?, // Role ID
-    @SerializedName("role_name") val roleName: String?,
-    @SerializedName("employment_type") val employmentType: String?, // full-time, part-time, contract, intern
-    @SerializedName("employment_type_display") val employmentTypeDisplay: String?,
-    @SerializedName("hire_date") val hireDate: String?,
-    @SerializedName("termination_date") val terminationDate: String?,
-    val status: String, // active, inactive, on-leave, terminated
-    @SerializedName("status_display") val statusDisplay: String?,
-    @SerializedName("emergency_contact") val emergencyContact: String?,
-    val salary: String?,
-    @SerializedName("commission_rate") val commissionRate: String?,
-    val manager: EmployeeBasic?, // Nested manager info
-    val address: String?,
-    val city: String?,
-    val state: String?,
-    @SerializedName("postal_code") val postalCode: String?,
-    val country: String?,
-    @SerializedName("created_at") val createdAt: String,
-    @SerializedName("updated_at") val updatedAt: String
-)
-
-/**
- * Basic employee info (used for nested references)
- */
-data class EmployeeBasic(
-    val id: Int,
-    val code: String,
-    @SerializedName("full_name") val fullName: String,
-    val email: String?,
-    val phone: String?,
-    val department: String?,
-    @SerializedName("job_title") val jobTitle: String?,
-    @SerializedName("role_name") val roleName: String?,
-    val status: String
-)
-
-/**
- * Employee list item (lightweight for lists)
- */
-data class EmployeeListItem(
-    val id: Int,
-    val code: String,
-    @SerializedName("full_name") val fullName: String,
-    val email: String?,
-    val phone: String?,
-    val department: String?,
-    @SerializedName("job_title") val jobTitle: String?,
-    val role: Int?,
-    @SerializedName("role_name") val roleName: String?,
+    val code: String? = null,
+    @SerializedName("full_name")
+    val fullName: String,
+    val email: String,
+    val phone: String? = null,
+    val department: String? = null,
+    @SerializedName("job_title")
+    val jobTitle: String? = null,
+    val role: Int? = null,
+    @SerializedName("role_name")
+    val roleName: String? = null,
     val status: String,
-    @SerializedName("manager_name") val managerName: String?
+    @SerializedName("status_display")
+    val statusDisplay: String? = null,
+    @SerializedName("manager_name")
+    val managerName: String? = null,
+    // Additional fields that may be present in detail view
+    @SerializedName("employment_type")
+    val employmentType: String? = null,
+    @SerializedName("employment_type_display")
+    val employmentTypeDisplay: String? = null,
+    @SerializedName("hire_date")
+    val hireDate: String? = null,
+    @SerializedName("emergency_contact")
+    val emergencyContact: String? = null,
+    val address: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    @SerializedName("postal_code")
+    val postalCode: String? = null,
+    @SerializedName("zip_code")
+    val zipCode: String? = null,
+    val country: String? = null
+) {
+    // Computed properties for convenience
+    val firstName: String
+        get() = fullName.split(" ").firstOrNull() ?: fullName
+    
+    val lastName: String
+        get() = fullName.split(" ").drop(1).joinToString(" ").takeIf { it.isNotEmpty() } ?: ""
+    
+    val initials: String
+        get() {
+            val parts = fullName.split(" ")
+            return when {
+                parts.size >= 2 -> "${parts[0].firstOrNull()?.uppercase() ?: ""}${parts[1].firstOrNull()?.uppercase() ?: ""}"
+                parts.size == 1 -> "${parts[0].take(2).uppercase()}"
+                else -> "??"
+            }
+        }
+}
+
+/**
+ * Detailed Employee model for GET /api/employees/{id}/
+ * Matches backend EmployeeSerializer (full detail)
+ */
+data class EmployeeDetail(
+    val id: Int,
+    val code: String? = null,
+    val organization: Int,
+    @JsonAdapter(IdAdapter::class)
+    val user: Int? = null,
+    @SerializedName("user_profile")
+    @JsonAdapter(IdAdapter::class)
+    val userProfile: Int? = null,
+    @SerializedName("first_name")
+    val firstName: String,
+    @SerializedName("last_name")
+    val lastName: String,
+    @SerializedName("full_name")
+    val fullName: String,
+    val email: String,
+    val phone: String? = null,
+    @SerializedName("profile_image")
+    val profileImage: String? = null,
+    val department: String? = null,
+    @SerializedName("job_title")
+    val jobTitle: String? = null,
+    val role: Int? = null,
+    @SerializedName("role_name")
+    val roleName: String? = null,
+    @SerializedName("employment_type")
+    val employmentType: String = "full-time",
+    @SerializedName("employment_type_display")
+    val employmentTypeDisplay: String? = null,
+    @SerializedName("hire_date")
+    val hireDate: String? = null,
+    @SerializedName("termination_date")
+    val terminationDate: String? = null,
+    val status: String = "active",
+    @SerializedName("status_display")
+    val statusDisplay: String? = null,
+    @SerializedName("emergency_contact")
+    val emergencyContact: String? = null,
+    val salary: String? = null,
+    @SerializedName("commission_rate")
+    val commissionRate: String? = null,
+    @JsonAdapter(IdAdapter::class)
+    val manager: Int? = null,
+    @SerializedName("manager_name")
+    val managerName: String? = null,
+    val address: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    @SerializedName("postal_code")
+    val postalCode: String? = null,
+    @SerializedName("zip_code")
+    val zipCode: String? = null,
+    val country: String? = null,
+    @SerializedName("created_at")
+    val createdAt: String,
+    @SerializedName("updated_at")
+    val updatedAt: String
+) {
+    val initials: String
+        get() = "${firstName.firstOrNull()?.uppercase() ?: ""}${lastName.firstOrNull()?.uppercase() ?: ""}"
+}
+
+/**
+ * Request model for creating/inviting employee
+ */
+data class InviteEmployeeRequest(
+    val email: String,
+    @SerializedName("first_name")
+    val firstName: String,
+    @SerializedName("last_name")
+    val lastName: String,
+    val phone: String? = null,
+    val department: String? = null,
+    @SerializedName("job_title")
+    val jobTitle: String? = null,
+    @SerializedName("role_id")
+    val roleId: Int? = null
 )
 
 /**
- * Employee list response
+ * Response model for employee invitation
+ * Returns detailed employee information
  */
-data class EmployeesListResponse(
-    val count: Int,
-    val next: String?,
-    val previous: String?,
-    val results: List<EmployeeListItem>
+data class InviteEmployeeResponse(
+    val message: String,
+    val employee: EmployeeDetail,
+    @SerializedName("temporary_password")
+    val temporaryPassword: String? = null,
+    @SerializedName("user_created")
+    val userCreated: Boolean,
+    val note: String
 )
 
 /**
- * Request for creating/updating employee
+ * Request model for updating employee
  */
-data class CreateEmployeeRequest(
-    val organization: Int?,
-    @SerializedName("user_id") val userId: Int?,
-    @SerializedName("first_name") val firstName: String,
-    @SerializedName("last_name") val lastName: String,
-    val email: String?,
-    val phone: String?,
-    @SerializedName("profile_image") val profileImage: String?,
-    val department: String?,
-    @SerializedName("job_title") val jobTitle: String?,
-    @SerializedName("role_id") val roleId: Int?,
-    @SerializedName("employment_type") val employmentType: String?,
-    @SerializedName("hire_date") val hireDate: String?,
-    val status: String?,
-    @SerializedName("emergency_contact") val emergencyContact: String?,
-    val salary: String?,
-    @SerializedName("commission_rate") val commissionRate: String?,
-    @SerializedName("manager_id") val managerId: Int?,
-    val address: String?,
-    val city: String?,
-    val state: String?,
-    @SerializedName("zip_code") val zipCode: String?,
-    val country: String?
+data class UpdateEmployeeRequest(
+    @SerializedName("first_name")
+    val firstName: String? = null,
+    @SerializedName("last_name")
+    val lastName: String? = null,
+    val email: String? = null,
+    val phone: String? = null,
+    val department: String? = null,
+    @SerializedName("job_title")
+    val jobTitle: String? = null,
+    val role: Int? = null,
+    @SerializedName("employment_type")
+    val employmentType: String? = null,
+    val status: String? = null,
+    @SerializedName("hire_date")
+    val hireDate: String? = null,
+    @SerializedName("emergency_contact")
+    val emergencyContact: String? = null,
+    val address: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    @SerializedName("zip_code")
+    val zipCode: String? = null,
+    val country: String? = null
 )
-

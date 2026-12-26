@@ -16,10 +16,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.CreateDealRequest
 import too.good.crm.data.model.Deal
-import too.good.crm.data.model.PipelineStage
 import too.good.crm.data.repository.DealRepository
 import too.good.crm.ui.components.ResponsiveCard
 import too.good.crm.ui.theme.DesignTokens
@@ -38,7 +37,6 @@ fun DealEditScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     
     var deal by remember { mutableStateOf<Deal?>(null) }
-    var stages by remember { mutableStateOf<List<PipelineStage>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -62,39 +60,24 @@ fun DealEditScreen(
     // Load deal details
     LaunchedEffect(dealId) {
         isLoading = true
-        when (val result = repository.getDeal(dealId)) {
-            is NetworkResult.Success -> {
-                deal = result.data
+        repository.getDeal(dealId).fold(
+            onSuccess = {
+                deal = it
                 // Populate form fields
-                title = result.data.title
-                description = result.data.description ?: ""
-                value = result.data.value
-                currency = result.data.currency
-                probability = result.data.probability?.toString() ?: ""
-                expectedCloseDate = result.data.expectedCloseDate ?: ""
-                priority = result.data.priority
-                notes = result.data.notes ?: ""
-                nextAction = result.data.nextAction ?: ""
-                nextActionDate = result.data.nextActionDate ?: ""
-                
-                // Load pipeline stages
-                result.data.pipelineId?.let { pipelineId ->
-                    when (val stagesResult = repository.getPipelineStages(pipelineId)) {
-                        is NetworkResult.Success -> stages = stagesResult.data
-                        else -> {}
-                    }
-                }
-                isLoading = false
-            }
-            is NetworkResult.Error -> {
-                error = result.message
-                isLoading = false
-            }
-            is NetworkResult.Exception -> {
-                error = result.exception.message
-                isLoading = false
-            }
-        }
+                title = it.title
+                description = it.description ?: ""
+                value = it.value
+                currency = it.currency
+                probability = it.probability?.toString() ?: ""
+                expectedCloseDate = it.expectedCloseDate ?: ""
+                priority = it.priority
+                notes = it.notes ?: ""
+                nextAction = it.nextAction ?: ""
+                nextActionDate = it.nextActionDate ?: ""
+            },
+            onFailure = { error = it }
+        )
+        isLoading = false
     }
     
     fun validateAndSave() {
@@ -133,36 +116,30 @@ fun DealEditScreen(
             val updateRequest = CreateDealRequest(
                 organization = deal!!.organization,
                 title = title,
-                description = description.ifBlank { null },
-                customer = deal!!.customer?.id ?: 0,
+                description = description,
+                customer = deal!!.customer?.id,
                 value = valueDouble,
                 currency = currency,
                 pipeline = deal!!.pipelineId,
-                stage = deal!!.stageId ?: 1,
+                stage = deal!!.stageId,
                 probability = probability.toIntOrNull(),
                 expectedCloseDate = expectedCloseDate.ifBlank { null },
                 assignedTo = deal!!.assignedTo?.id,
                 priority = priority,
-                notes = notes.ifBlank { null },
+                notes = notes,
                 nextAction = nextAction.ifBlank { null },
                 nextActionDate = nextActionDate.ifBlank { null }
             )
             
-            when (val result = repository.updateDeal(dealId, updateRequest)) {
-                is NetworkResult.Success -> {
-                    isSaving = false
+            val result = repository.updateDeal(dealId, updateRequest)
+            isSaving = false
+            result.fold(
+                onSuccess = {
                     snackbarHostState.showSnackbar("Deal updated successfully")
                     onBack()
-                }
-                is NetworkResult.Error -> {
-                    isSaving = false
-                    snackbarHostState.showSnackbar(result.message)
-                }
-                is NetworkResult.Exception -> {
-                    isSaving = false
-                    snackbarHostState.showSnackbar(result.exception.message ?: "Failed to update deal")
-                }
-            }
+                },
+                onFailure = { snackbarHostState.showSnackbar(it) }
+            )
         }
     }
     

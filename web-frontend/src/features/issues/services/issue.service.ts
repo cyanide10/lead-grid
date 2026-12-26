@@ -5,17 +5,21 @@
 
 import api from '@/lib/apiClient';
 import { API_CONFIG } from '@/config/api.config';
-import type { Issue, CreateIssueData, UpdateIssueData, IssueStats, IssueFilters, PaginatedResponse, ClientRaiseIssueData } from '@/types';
+import type { IssueComment, Issue, CreateIssueData, UpdateIssueData, IssueStats, IssueFilters, PaginatedResponse, ClientRaiseIssueData } from '@/types';
+
+/** What resolving and reopening an issue answers with. */
+interface IssueActionResponse {
+  message: string;
+  issue: Issue;
+  previous_status: string;
+}
 
 export const issueService = {
   /**
    * Get all issues with optional filters
    */
   getAll: async (filters?: IssueFilters): Promise<PaginatedResponse<Issue>> => {
-    console.log('🔍 [issueService.getAll] Calling API with filters:', filters);
-    const response = await api.get<PaginatedResponse<Issue>>(API_CONFIG.ENDPOINTS.ISSUES.LIST, { params: filters });
-    console.log('✅ [issueService.getAll] Response:', response);
-    return response;
+    return api.get<PaginatedResponse<Issue>>(API_CONFIG.ENDPOINTS.ISSUES.LIST, { params: filters });
   },
 
   /**
@@ -56,15 +60,15 @@ export const issueService = {
   /**
    * Raise issue (with auto-sync to Linear)
    */
-  raise: async (data: any): Promise<any> => {
+  raise: async (data: CreateIssueData): Promise<any> => {
     return api.post('/api/issues/raise/', data);
   },
 
   /**
    * Resolve issue (with optional resolution notes)
    */
-  resolve: async (id: number, resolutionNotes?: string): Promise<Issue> => {
-    return api.post<Issue>(API_CONFIG.ENDPOINTS.ISSUES.RESOLVE(id), { resolution_notes: resolutionNotes });
+  resolve: async (id: number, resolutionNotes?: string): Promise<IssueActionResponse> => {
+    return api.post(API_CONFIG.ENDPOINTS.ISSUES.RESOLVE(id), { resolution_notes: resolutionNotes });
   },
 
   /**
@@ -77,8 +81,8 @@ export const issueService = {
   /**
    * Reopen resolved/closed issue
    */
-  reopen: async (id: number): Promise<Issue> => {
-    return api.post<Issue>(API_CONFIG.ENDPOINTS.ISSUES.REOPEN(id));
+  reopen: async (id: number): Promise<IssueActionResponse> => {
+    return api.post(API_CONFIG.ENDPOINTS.ISSUES.REOPEN(id));
   },
 
   /**
@@ -96,17 +100,7 @@ export const issueService = {
    * Raise issue as a client about an organization
    */
   clientRaise: async (data: ClientRaiseIssueData): Promise<any> => {
-    console.log('🌐 [issueService] POST /api/client/issues/raise/', data);
-    try {
-      const response = await api.post('/api/client/issues/raise/', data);
-      console.log('✅ [issueService] Response:', response);
-      return response;
-    } catch (error: any) {
-      console.error('❌ [issueService] Error:', error);
-      console.error('Error response:', error.response?.data);
-      console.error('Error status:', error.response?.status);
-      throw error;
-    }
+    return api.post('/api/client/issues/raise/', data);
   },
 
   /**
@@ -151,14 +145,14 @@ export const issueService = {
   /**
    * Add comment to issue (vendor/employee)
    */
-  addComment: async (id: number, content: string): Promise<any> => {
+  addComment: async (id: number, content: string): Promise<{ synced_to_linear?: boolean }> => {
     return api.post(`/api/issues/${id}/add_comment/`, { content });
   },
 
   /**
    * Get all comments for an issue
    */
-  getComments: async (id: number): Promise<any> => {
+  getComments: async (id: number): Promise<{ comments: IssueComment[]; count: number }> => {
     return api.get(`/api/issues/${id}/comments/`);
   },
 };

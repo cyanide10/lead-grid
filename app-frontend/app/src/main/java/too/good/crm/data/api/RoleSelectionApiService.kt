@@ -1,6 +1,5 @@
 package too.good.crm.data.api
 
-import retrofit2.Response
 import retrofit2.http.*
 import too.good.crm.data.model.*
 import com.google.gson.annotations.SerializedName
@@ -19,21 +18,21 @@ interface RoleSelectionApiService {
     @POST("auth/role-selection/select_role/")
     suspend fun selectRole(
         @Body request: SelectRoleRequest
-    ): Response<SelectRoleResponse>
+    ): SelectRoleResponse
     
     /**
      * Get all available roles/profiles for the current user
      * @return List of all active profiles
      */
     @GET("auth/role-selection/available_roles/")
-    suspend fun getAvailableRoles(): Response<AvailableRolesResponse>
+    suspend fun getAvailableRoles(): AvailableRolesResponse
     
     /**
      * Get the current active role/profile
      * @return Current primary profile
      */
     @GET("auth/role-selection/current_role/")
-    suspend fun getCurrentRole(): Response<CurrentRoleResponse>
+    suspend fun getCurrentRole(): CurrentRoleResponse
 }
 
 // Request/Response Data Classes following Kotlin best practices

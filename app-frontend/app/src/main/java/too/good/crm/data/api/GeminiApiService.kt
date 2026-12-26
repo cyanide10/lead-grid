@@ -2,7 +2,6 @@ package too.good.crm.data.api
 
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
-import retrofit2.Response
 import retrofit2.http.*
 
 /**
@@ -16,7 +15,7 @@ interface GeminiApiService {
      * GET /api/gemini/status/
      */
     @GET("gemini/status/")
-    suspend fun checkStatus(): Response<GeminiStatusResponse>
+    suspend fun checkStatus(): GeminiStatusResponse
     
     /**
      * Stream chat with Gemini AI
@@ -26,7 +25,7 @@ interface GeminiApiService {
      * The actual streaming will be handled in the repository with OkHttp directly
      */
     @POST("gemini/chat/")
-    suspend fun chat(@Body request: GeminiChatRequest): Response<ResponseBody>
+    suspend fun chat(@Body request: GeminiChatRequest): ResponseBody
     
     /**
      * Get conversation history
@@ -35,7 +34,7 @@ interface GeminiApiService {
     @GET("gemini/conversations/{conversation_id}/")
     suspend fun getConversation(
         @Path("conversation_id") conversationId: String
-    ): Response<GeminiConversationResponse>
+    ): GeminiConversationResponse
     
     /**
      * Clear conversation history
@@ -44,7 +43,7 @@ interface GeminiApiService {
     @DELETE("gemini/conversations/{conversation_id}/")
     suspend fun clearConversation(
         @Path("conversation_id") conversationId: String
-    ): Response<Unit>
+    )
 }
 
 /**
@@ -79,11 +78,10 @@ data class GeminiStatusResponse(
  */
 data class GeminiConversationResponse(
     val conversation_id: String,
-    val user_id: Int,
-    val organization_id: Int?,
+    val title: String,
     val messages: List<GeminiConversationMessage>,
-    val created_at: String,
-    val updated_at: String
+    val last_message_at: String,
+    val created_at: String
 )
 
 /**

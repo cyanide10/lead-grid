@@ -1,12 +1,12 @@
 import { Badge } from '@chakra-ui/react';
-import type { LeadQualificationStatus } from '../../types';
+import type { LeadQualificationStatus } from '@/types';
 
 interface LeadStatusBadgeProps {
   status: LeadQualificationStatus;
   size?: 'sm' | 'md' | 'lg';
 }
 
-const statusConfig = {
+const statusConfig: Record<LeadQualificationStatus, { label: string; colorPalette: string }> = {
   new: {
     label: 'New',
     colorPalette: 'blue',

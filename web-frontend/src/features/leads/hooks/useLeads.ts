@@ -5,13 +5,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { leadService } from '@/services';
 import { useProfile } from '@/contexts/ProfileContext';
-import type {
-  CreateLeadData,
-  UpdateLeadData,
-  ConvertLeadData,
-  LeadFilters,
-  LeadActivity,
-} from '@/types';
+import type { LeadFilters, LeadActivity } from '@/types';
 
 /**
  * Query keys for lead-related queries
@@ -79,74 +73,6 @@ export function useLeadStats() {
 }
 
 /**
- * Create lead mutation
- */
-export function useCreateLead() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (data: CreateLeadData) => leadService.createLead(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: leadKeys.stats() });
-    },
-  });
-}
-
-/**
- * Update lead mutation
- */
-export function useUpdateLead() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string | number; data: UpdateLeadData }) =>
-      leadService.updateLead(id, data),
-    onSuccess: (updatedLead) => {
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: leadKeys.detail(updatedLead.id) });
-      queryClient.invalidateQueries({ queryKey: leadKeys.stats() });
-    },
-  });
-}
-
-/**
- * Delete lead mutation
- */
-export function useDeleteLead() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string | number) => leadService.deleteLead(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: leadKeys.stats() });
-    },
-  });
-}
-
-/**
- * Convert lead mutation
- */
-export function useConvertLead() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string | number; data: ConvertLeadData }) =>
-      leadService.convertLead(id, data),
-    onSuccess: (response) => {
-      // Response structure: { customer_id, lead, message }
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      if (response.lead?.id) {
-        queryClient.invalidateQueries({ queryKey: leadKeys.detail(response.lead.id) });
-      }
-      queryClient.invalidateQueries({ queryKey: leadKeys.stats() });
-      queryClient.invalidateQueries({ queryKey: ['customers'] }); // Invalidate customers too
-    },
-  });
-}
-
-/**
  * Add lead activity mutation
  */
 export function useAddLeadActivity() {
@@ -158,39 +84,6 @@ export function useAddLeadActivity() {
     onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({ queryKey: leadKeys.activities(variables.leadId) });
       queryClient.invalidateQueries({ queryKey: leadKeys.detail(variables.leadId) });
-    },
-  });
-}
-
-/**
- * Update lead score mutation
- */
-export function useUpdateLeadScore() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, score, reason }: { id: string | number; score: number; reason: string }) =>
-      leadService.updateLeadScore(id, score, reason),
-    onSuccess: (updatedLead) => {
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: leadKeys.detail(updatedLead.id) });
-      queryClient.invalidateQueries({ queryKey: leadKeys.stats() });
-    },
-  });
-}
-
-/**
- * Assign lead mutation
- */
-export function useAssignLead() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, userId }: { id: string | number; userId: string | number }) =>
-      leadService.assignLead(id, userId),
-    onSuccess: (updatedLead) => {
-      queryClient.invalidateQueries({ queryKey: leadKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: leadKeys.detail(updatedLead.id) });
     },
   });
 }

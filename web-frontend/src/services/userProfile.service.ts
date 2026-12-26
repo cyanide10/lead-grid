@@ -3,6 +3,9 @@
  * Handles user profile and settings API calls
  */
 import api from '@/lib/apiClient';
+import type { ChangePasswordData, UpdateProfileData } from '@/types/user.types';
+
+export type { ChangePasswordData, UpdateProfileData };
 
 export interface UserProfile {
   id: number;
@@ -27,24 +30,6 @@ export interface UserProfile {
   
   created_at: string;
   updated_at: string;
-}
-
-export interface UpdateProfileData {
-  first_name?: string;
-  last_name?: string;
-  phone?: string;
-  title?: string;
-  department?: string;
-  bio?: string;
-  location?: string;
-  timezone?: string;
-  language?: string;
-}
-
-export interface ChangePasswordData {
-  old_password: string;
-  new_password: string;
-  new_password_confirm: string;
 }
 
 export interface SecuritySettings {

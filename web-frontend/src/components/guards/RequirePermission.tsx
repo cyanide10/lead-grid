@@ -41,7 +41,6 @@ export const RequirePermission = ({
   if (isEmployee) {
     const hasAccess = canAccess(resource, action);
     if (!hasAccess) {
-      console.log(`[RequirePermission] Employee denied access to ${resource}:${action}`);
       return (
         <AccessDenied 
           resource={resource}

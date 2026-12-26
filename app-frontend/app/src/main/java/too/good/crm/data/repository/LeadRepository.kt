@@ -11,7 +11,7 @@ import too.good.crm.data.safeApiCall
  * Following Android best practices for repository pattern
  */
 class LeadRepository {
-    private val apiService = ApiClient.leadApiService
+    private val apiService get() = ApiClient.leadApiService
     
     /**
      * Get all leads with optional filters
@@ -79,14 +79,14 @@ class LeadRepository {
      * Convert lead to customer
      */
     suspend fun convertLead(id: Int): NetworkResult<Lead> = safeApiCall {
-        apiService.convertLead(id)
+        apiService.convertLead(id).lead
     }
     
     /**
      * Assign lead to employee
      */
     suspend fun assignLead(id: Int, employeeId: Int): NetworkResult<Lead> = safeApiCall {
-        apiService.assignLead(id, mapOf("employee_id" to employeeId))
+        apiService.assignLead(id, mapOf("assigned_to" to employeeId)).lead
     }
     
     /**
@@ -99,19 +99,14 @@ class LeadRepository {
         stageName: String? = null,
         notes: String? = null
     ): NetworkResult<Lead> = safeApiCall {
-        val body = mutableMapOf<String, @JvmSuppressWildcards Any>()
-        // Only send stage_id if it's valid (not null and > 0)
-        if (stageId != null && stageId > 0) {
-            body["stage_id"] = stageId
-        } else {
-            // Don't send stage_id at all - let backend use stage_key and stage_name
-            body["stage_id"] = 0
+        val body = buildMap<String, Any> {
+            // Without a valid id, the server finds the stage by its key or name
+            if (stageId != null && stageId > 0) put("stage_id", stageId)
+            stageKey?.let { put("stage_key", it) }
+            stageName?.let { put("stage_name", it) }
+            notes?.let { put("notes", it) }
         }
-        // Always send stage_key and stage_name to help backend find the right stage
-        stageKey?.let { body["stage_key"] = it }
-        stageName?.let { body["stage_name"] = it }
-        notes?.let { body["notes"] = it }
-        apiService.moveLeadStage(id, body)
+        apiService.moveLeadStage(id, body).lead
     }
     
     /**

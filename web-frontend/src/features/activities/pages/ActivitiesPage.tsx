@@ -98,8 +98,6 @@ export const ActivitiesPage = () => {
       setActivities(activitiesResponse.results);
       setAuditLogs(auditLogsResponse.results);
       
-      console.log('[ActivitiesPage] 📊 Loaded activities:', activitiesResponse.results.length);
-      console.log('[ActivitiesPage] 📋 Loaded audit logs:', auditLogsResponse.results.length);
     } catch (error) {
       toaster.create({
         title: 'Error loading activities',
@@ -115,10 +113,7 @@ export const ActivitiesPage = () => {
   // Load video calls
   const loadVideoCalls = async () => {
     try {
-      console.log('[ActivitiesPage] Loading video calls...');
       const calls = await videoService.getCallHistory({ my_calls: true });
-      console.log('[ActivitiesPage] Loaded video calls:', calls);
-      console.log('[ActivitiesPage] Video calls count:', calls.length);
       setVideoCalls(calls || []);
     } catch (error) {
       console.error('[ActivitiesPage] Error loading video calls:', error);
@@ -156,7 +151,6 @@ export const ActivitiesPage = () => {
   }, [activeOrganizationId]);
 
   // Convert audit logs to Activity format for display
-  console.log('[ActivitiesPage] Converting audit logs to activities. Count:', auditLogs.length);
   const auditLogsAsActivities: Activity[] = auditLogs.map(log => ({
     id: `audit-${log.id}` as any, // Prefix to avoid ID collision
     activity_type: 'note' as ActivityType, // Use 'note' type for audit logs
@@ -180,7 +174,6 @@ export const ActivitiesPage = () => {
   }));
 
   // Convert video calls to Activity format for display
-  console.log('[ActivitiesPage] Converting video calls to activities. Count:', videoCalls.length);
   const videoCallsAsActivities: Activity[] = videoCalls.map(call => {
     const callStatusMap: Record<string, ActivityStatus> = {
       'pending': 'scheduled',
@@ -194,7 +187,7 @@ export const ActivitiesPage = () => {
     };
 
     return {
-      id: call.id,
+      id: `call-${call.id}` as any, // Prefix to avoid ID collision
       activity_type: 'call' as ActivityType,
       title: `${call.call_type === 'video' ? 'Video' : 'Audio'} Call ${call.status === 'completed' ? 'with' : 'to'} ${call.recipient_name || call.initiator_name}`,
       description: call.notes || `${call.call_type} call - ${call.status}${call.duration_formatted ? ` (${call.duration_formatted})` : ''}`,
@@ -250,8 +243,6 @@ export const ActivitiesPage = () => {
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   );
   
-  console.log('[ActivitiesPage] Total activities after merge and filter:', allActivities.length, 
-    '(Regular:', activities.length, '+ Audit Logs:', auditLogsAsActivities.length, '+ Calls:', videoCallsAsActivities.length, '→ Filtered:', allActivities.length, ')');
 
   // Filter handlers
   const handleSearch = (searchQuery: string) => {
@@ -442,38 +433,11 @@ export const ActivitiesPage = () => {
   };
 
   const handleViewActivity = (activity: Activity) => {
-    // Check if this is a video call (converted from videoCalls array)
-    const isVideoCall = videoCallsAsActivities.some(vc => vc.id === activity.id);
-    
-    console.log('[ActivitiesPage] View activity clicked:', activity.id, 'isVideoCall:', isVideoCall);
-    
-    if (isVideoCall) {
-      // Find the original video call
-      const videoCall = videoCalls.find(vc => vc.id === activity.id);
-      if (videoCall) {
-        console.log('[ActivitiesPage] Showing video call details:', videoCall);
-        
-        // Format the call details
-        const startTime = videoCall.started_at 
-          ? new Date(videoCall.started_at).toLocaleString()
-          : 'Not started';
-        const endTime = videoCall.ended_at 
-          ? new Date(videoCall.ended_at).toLocaleString()
-          : 'Not ended';
-        const duration = videoCall.duration_formatted || '00:00';
-        
-        // Determine customer and vendor names
-        const customerName = videoCall.recipient_name || 'Unknown';
-        const vendorName = videoCall.initiator_name || 'Unknown';
-        const callDate = new Date(videoCall.created_at).toLocaleString();
-        
-        console.log('[ActivitiesPage] Opening call details modal');
-        setSelectedCall(videoCall);
-        setIsCallDetailsOpen(true);
-      }
+    const videoCall = videoCalls.find((call) => `call-${call.id}` === String(activity.id));
+    if (videoCall) {
+      setSelectedCall(videoCall);
+      setIsCallDetailsOpen(true);
     } else {
-      // For regular activities, navigate to detail page
-      console.log('[ActivitiesPage] Navigating to activity detail:', activity.id);
       navigate(`/activities/${activity.id}`);
     }
   };

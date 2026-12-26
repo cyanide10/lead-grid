@@ -1,162 +1,65 @@
 /**
- * usePayments Hook
- * React Query hook for payment data fetching and management
+ * Queries and mutations for payments
  */
-
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { useNotifyingMutation } from '@/hooks/useNotifyingMutation';
+import { useOrganizationQuery } from '@/hooks/useOrganizationQuery';
 import { paymentService } from '../services';
-import { toaster } from '@/components/ui/toaster';
-import { useProfile } from '@/contexts/ProfileContext';
-import type { CreatePaymentData, UpdatePaymentData, PaymentFilters } from '../types';
+import type { CreatePaymentData, UpdatePaymentData, PaymentFilters } from '@/types';
 
-const PAYMENTS_QUERY_KEY = 'payments';
+const PAYMENTS = 'payments';
+const PAYMENT_QUERIES = [[PAYMENTS]];
 
-export const usePayments = (filters?: PaymentFilters) => {
-  const { activeOrganizationId } = useProfile();
-  const organizationId = activeOrganizationId;
+export const usePayments = (filters?: PaymentFilters) =>
+  useOrganizationQuery<PaymentFilters, Awaited<ReturnType<typeof paymentService.getAll>>>(
+    [PAYMENTS],
+    paymentService.getAll,
+    filters
+  );
 
-  const queryFilters: PaymentFilters = {
-    ...filters,
-    organization: organizationId || undefined,
-  };
-
-  return useQuery({
-    queryKey: [PAYMENTS_QUERY_KEY, queryFilters],
-    queryFn: () => paymentService.getAll(queryFilters),
-    enabled: !!organizationId,
-  });
-};
-
-export const usePayment = (id: number) => {
-  return useQuery({
-    queryKey: [PAYMENTS_QUERY_KEY, id],
+export const usePayment = (id: number) =>
+  useQuery({
+    queryKey: [PAYMENTS, id],
     queryFn: () => paymentService.getById(id),
     enabled: !!id,
   });
-};
 
-export const usePaymentStats = (filters?: PaymentFilters) => {
-  const { activeOrganizationId } = useProfile();
-  const organizationId = activeOrganizationId;
+export const usePaymentStats = (filters?: PaymentFilters) =>
+  useOrganizationQuery([PAYMENTS, 'stats'], () => paymentService.getStats(), filters);
 
-  const queryFilters: PaymentFilters = {
-    ...filters,
-    organization: organizationId || undefined,
-  };
+export const usePaymentMutations = () => ({
+  createPayment: useNotifyingMutation({
+    mutationFn: (data: CreatePaymentData) => paymentService.create(data),
+    success: { title: 'Payment Created', description: 'Payment has been created successfully' },
+    failure: { title: 'Error', description: 'Failed to create payment' },
+    invalidates: PAYMENT_QUERIES,
+  }),
 
-  return useQuery({
-    queryKey: [PAYMENTS_QUERY_KEY, 'stats', queryFilters],
-    queryFn: () => paymentService.getStats(),
-    enabled: !!organizationId,
-  });
-};
+  updatePayment: useNotifyingMutation({
+    mutationFn: ({ id, data }: { id: number; data: UpdatePaymentData }) => paymentService.update(id, data),
+    success: { title: 'Payment Updated', description: 'Payment has been updated successfully' },
+    failure: { title: 'Error', description: 'Failed to update payment' },
+    invalidates: PAYMENT_QUERIES,
+  }),
 
-export const usePaymentMutations = () => {
-  const queryClient = useQueryClient();
-
-  const createPayment = useMutation({
-    mutationFn: (data: CreatePaymentData) => {
-      return paymentService.create(data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PAYMENTS_QUERY_KEY] });
-      toaster.create({
-        title: 'Payment Created',
-        description: 'Payment has been created successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to create payment',
-        type: 'error',
-      });
-    },
-  });
-
-  const updatePayment = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdatePaymentData }) =>
-      paymentService.update(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PAYMENTS_QUERY_KEY] });
-      toaster.create({
-        title: 'Payment Updated',
-        description: 'Payment has been updated successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to update payment',
-        type: 'error',
-      });
-    },
-  });
-
-  const deletePayment = useMutation({
+  deletePayment: useNotifyingMutation({
     mutationFn: (id: number) => paymentService.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PAYMENTS_QUERY_KEY] });
-      toaster.create({
-        title: 'Payment Deleted',
-        description: 'Payment has been deleted successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to delete payment',
-        type: 'error',
-      });
-    },
-  });
+    success: { title: 'Payment Deleted', description: 'Payment has been deleted successfully' },
+    failure: { title: 'Error', description: 'Failed to delete payment' },
+    invalidates: PAYMENT_QUERIES,
+  }),
 
-  const processPayment = useMutation({
+  processPayment: useNotifyingMutation({
     mutationFn: (id: number) => paymentService.process(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PAYMENTS_QUERY_KEY] });
-      toaster.create({
-        title: 'Payment Processed',
-        description: 'Payment has been processed successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to process payment',
-        type: 'error',
-      });
-    },
-  });
+    success: { title: 'Payment Processed', description: 'Payment has been processed successfully' },
+    failure: { title: 'Error', description: 'Failed to process payment' },
+    invalidates: PAYMENT_QUERIES,
+  }),
 
-  const markPaymentFailed = useMutation({
+  markPaymentFailed: useNotifyingMutation({
     mutationFn: (id: number) => paymentService.markFailed(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PAYMENTS_QUERY_KEY] });
-      toaster.create({
-        title: 'Payment Marked as Failed',
-        description: 'Payment status has been updated',
-        type: 'info',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to update payment status',
-        type: 'error',
-      });
-    },
-  });
-
-  return {
-    createPayment,
-    updatePayment,
-    deletePayment,
-    processPayment,
-    markPaymentFailed,
-  };
-};
+    success: { title: 'Payment Marked as Failed', description: 'Payment status has been updated', type: 'info' },
+    failure: { title: 'Error', description: 'Failed to update payment status' },
+    invalidates: PAYMENT_QUERIES,
+  }),
+});

@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import too.good.crm.data.Resource
-import too.good.crm.data.models.CallType
+import too.good.crm.data.model.CallType
 import too.good.crm.data.model.ActivityListItem
 import too.good.crm.data.model.CreateActivityRequest
 import too.good.crm.data.model.Deal
@@ -58,14 +58,12 @@ fun CustomerDetailScreen(
     val viewModel: CustomersViewModel = viewModel()
     val uiState by viewModel.uiState.collectAsState()
     
-    // Refresh customer when list updates
-    val customer = remember(uiState.customers, customerId) {
-        uiState.customers.find { it.id == customerId }
-    }
+    var loadedCustomer by remember { mutableStateOf<Customer?>(null) }
+    val customer = loadedCustomer
     
-    // Reload customers when screen appears to get latest updates (e.g., after editing)
+    // Load the customer when screen appears to get latest updates (e.g., after editing)
     LaunchedEffect(customerId) {
-        viewModel.loadCustomers()
+        loadedCustomer = viewModel.getCustomer(customerId)?.toUiCustomer()
     }
     
     val activityRepository = remember { ActivityRepository() }
@@ -325,7 +323,8 @@ fun CustomerDetailScreen(
                             val (statusText, statusColor) = when (customer.status) {
                                 CustomerStatus.ACTIVE -> "Active" to DesignTokens.Colors.Success
                                 CustomerStatus.INACTIVE -> "Inactive" to DesignTokens.Colors.OnSurfaceVariant
-                                CustomerStatus.PENDING -> "Pending" to DesignTokens.Colors.Warning
+                                CustomerStatus.PROSPECT -> "Prospect" to DesignTokens.Colors.Warning
+                                CustomerStatus.VIP -> "VIP" to DesignTokens.Colors.Primary
                             }
                             StatusBadge(text = statusText, color = statusColor)
                         }
@@ -507,7 +506,8 @@ fun CustomerDetailScreen(
                                 color = when (customer.status) {
                                     CustomerStatus.ACTIVE -> DesignTokens.Colors.Success
                                     CustomerStatus.INACTIVE -> DesignTokens.Colors.OnSurfaceVariant
-                                    CustomerStatus.PENDING -> DesignTokens.Colors.Warning
+                                    CustomerStatus.PROSPECT -> DesignTokens.Colors.Warning
+                                    CustomerStatus.VIP -> DesignTokens.Colors.Primary
                                 }
                             )
                         }

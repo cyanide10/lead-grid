@@ -4,8 +4,14 @@ Issue Tracking Tools for MCP Server
 
 import logging
 from typing import Optional, List, Dict, Any
+
+from django.db.models import Q
+
 from crmApp.models import Issue, Employee, IssueComment, Customer
 from crmApp.serializers import IssueSerializer, IssueListSerializer
+from crmApp.services import issue_tracking
+from crmApp.services.issue_linear_service import IssueLinearService
+from crmApp.utils.queries import count_by
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +33,7 @@ def register_issue_tools(mcp):
         
         Args:
             status: Filter by status (open, in_progress, resolved, closed)
-            priority: Filter by priority (low, medium, high, critical)
+            priority: Filter by priority (low, medium, high, urgent)
             category: Filter by category (quality, delivery, payment, communication, other)
             assigned_to: Filter by assigned employee ID
             is_client_issue: Filter client-raised vs internal issues
@@ -62,7 +68,6 @@ def register_issue_tools(mcp):
                 queryset = queryset.filter(is_client_issue=is_client_issue)
             
             if search:
-                from django.db.models import Q
                 queryset = queryset.filter(
                     Q(title__icontains=search) |
                     Q(description__icontains=search) |
@@ -123,7 +128,7 @@ def register_issue_tools(mcp):
         Args:
             title: Issue title (required)
             description: Detailed description (required)
-            priority: Priority level (low, medium, high, critical)
+            priority: Priority level (low, medium, high, urgent)
             category: Issue category (quality, delivery, payment, communication, other)
         
         Returns:
@@ -152,8 +157,10 @@ def register_issue_tools(mcp):
                 category=category,
                 status='open',
                 is_client_issue=True,
-                raised_by_customer=customer
+                raised_by_customer=customer,
+                created_by_id=user_id
             )
+            issue_tracking.publish_issue(issue, user_id)
             
             serializer = IssueSerializer(issue)
             logger.info(f"Customer {user_id} created issue {issue.id}")
@@ -191,17 +198,15 @@ def register_issue_tools(mcp):
             else:
                 if issue.organization_id != org_id:
                     return {"error": "Issue not found in your organization"}
+                mcp.check_permission('issue', 'update')
             
-            if title is not None:
-                issue.title = title
-            if description is not None:
-                issue.description = description
-            if priority is not None:
-                issue.priority = priority
-            if category is not None:
-                issue.category = category
-            
+            changes = {'title': title, 'description': description, 'priority': priority, 'category': category}
+            changes = {field: value for field, value in changes.items() if value is not None}
+            for field, value in changes.items():
+                setattr(issue, field, value)
             issue.save()
+            issue_tracking.publish_changes(issue, user_id, issue.status, fields=changes)
+            
             serializer = IssueSerializer(issue)
             
             return {
@@ -226,24 +231,14 @@ def register_issue_tools(mcp):
             
             if role == 'customer':
                 return {"error": "Only vendors and employees can resolve issues"}
+            mcp.check_permission('issue', 'update')
             
             issue = Issue.objects.get(id=issue_id, organization_id=org_id)
             
             if issue.status == 'resolved':
                 return {"error": "Issue is already resolved"}
             
-            from django.utils import timezone
-            issue.status = 'resolved'
-            issue.resolved_at = timezone.now()
-            issue.resolution_notes = resolution_notes or ''
-            
-            try:
-                employee = Employee.objects.get(user_id=user_id, organization_id=org_id)
-                issue.resolved_by = employee
-            except Employee.DoesNotExist:
-                pass
-            
-            issue.save()
+            issue_tracking.resolve_issue(issue, user_id, resolution_notes)
             serializer = IssueSerializer(issue)
             
             return {
@@ -267,13 +262,10 @@ def register_issue_tools(mcp):
             
             if role == 'customer':
                 return {"error": "Only vendors and employees can reopen issues"}
+            mcp.check_permission('issue', 'update')
             
             issue = Issue.objects.get(id=issue_id, organization_id=org_id)
-            issue.status = 'open'
-            issue.resolved_at = None
-            issue.resolved_by = None
-            issue.save()
-            
+            issue_tracking.reopen_issue(issue, mcp.get_user_id())
             serializer = IssueSerializer(issue)
             return {
                 "success": True,
@@ -295,15 +287,12 @@ def register_issue_tools(mcp):
             
             if role == 'customer':
                 return {"error": "Only vendors and employees can assign issues"}
+            mcp.check_permission('issue', 'update')
             
             issue = Issue.objects.get(id=issue_id, organization_id=org_id)
             employee = Employee.objects.get(id=employee_id, organization_id=org_id, status='active')
             
-            issue.assigned_to = employee
-            if issue.status == 'open':
-                issue.status = 'in_progress'
-            issue.save()
-            
+            issue_tracking.assign_issue(issue, employee, mcp.get_user_id())
             serializer = IssueSerializer(issue)
             return {
                 "success": True,
@@ -346,9 +335,11 @@ def register_issue_tools(mcp):
             
             comment = IssueComment.objects.create(
                 issue=issue,
+                author_id=user_id,
                 content=content,
                 author_name=author_name
             )
+            IssueLinearService().push_comment(comment)
             
             return {
                 "success": True,
@@ -413,27 +404,13 @@ def register_issue_tools(mcp):
             
             queryset = Issue.objects.filter(organization_id=org_id)
             
-            stats = {
+            by_source = count_by(queryset, 'is_client_issue', [True, False])
+            return {
                 'total': queryset.count(),
-                'by_status': {
-                    'open': queryset.filter(status='open').count(),
-                    'in_progress': queryset.filter(status='in_progress').count(),
-                    'resolved': queryset.filter(status='resolved').count(),
-                    'closed': queryset.filter(status='closed').count(),
-                },
-                'by_priority': {
-                    'low': queryset.filter(priority='low').count(),
-                    'medium': queryset.filter(priority='medium').count(),
-                    'high': queryset.filter(priority='high').count(),
-                    'critical': queryset.filter(priority='critical').count(),
-                },
-                'by_source': {
-                    'client_raised': queryset.filter(is_client_issue=True).count(),
-                    'internal': queryset.filter(is_client_issue=False).count(),
-                }
+                'by_status': count_by(queryset, 'status'),
+                'by_priority': count_by(queryset, 'priority'),
+                'by_source': {'client_raised': by_source[True], 'internal': by_source[False]}
             }
-            
-            return stats
             
         except PermissionError as e:
             return {"error": str(e)}

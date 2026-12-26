@@ -11,7 +11,7 @@ import too.good.crm.data.safeApiCall
  * Simplified to match backend user-to-user messaging structure
  */
 class MessageRepository {
-    private val apiService = ApiClient.messageApiService
+    private val apiService get() = ApiClient.messageApiService
     
     // ========== Message Operations ==========
     

@@ -9,7 +9,7 @@ import com.google.gson.annotations.SerializedName
 data class Deal(
     val id: Int,
     val organization: Int,
-    val code: String,
+    val code: String?,
     val title: String,
     val description: String?,
     val customer: Customer?,
@@ -31,7 +31,7 @@ data class Deal(
     val priority: String, // low, medium, high, urgent
     @SerializedName("is_won") val isWon: Boolean,
     @SerializedName("is_lost") val isLost: Boolean,
-    @SerializedName("loss_reason") val lossReason: String?,
+    @SerializedName("lost_reason") val lossReason: String?,
     val tags: List<String>?,
     val notes: String?,
     @SerializedName("next_action") val nextAction: String?,
@@ -46,7 +46,7 @@ data class Deal(
  */
 data class DealListItem(
     val id: Int,
-    val code: String,
+    val code: String?,
     val title: String,
     val customer: Int?,
     @SerializedName("customer_name") val customerName: String?,
@@ -109,7 +109,7 @@ data class CreateDealRequest(
     val organization: Int,  // Required - organization ID from active profile
     val title: String,
     val description: String? = null,
-    val customer: Int,  // Customer ID (not customer_id for POST)
+    val customer: Int?,  // Customer ID (not customer_id for POST)
     val value: Double,  // Backend expects number, not string
     val currency: String = "USD",
     val pipeline: Int? = null,  // Pipeline ID (not pipeline_id for POST)
@@ -141,3 +141,20 @@ data class DealResponse(
     val deal: Deal
 )
 
+data class PipelineResponse(
+    val pipeline: Pipeline
+)
+
+/**
+ * Totals of all deals
+ */
+data class DealStats(
+    @SerializedName("total_deals") val totalDeals: Int,
+    @SerializedName("total_value") val totalValue: Double,
+    @SerializedName("won_value") val wonValue: Double,
+    @SerializedName("open_value") val openValue: Double,
+    @SerializedName("expected_revenue") val expectedRevenue: Double,
+    val won: Int,
+    val lost: Int,
+    val open: Int
+)

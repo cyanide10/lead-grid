@@ -3,14 +3,16 @@ Role Selection ViewSet
 Handles switching between user profiles (vendor, employee, client)
 """
 
-from rest_framework import viewsets, status
+from django.db import transaction
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.utils import timezone
+from rest_framework.response import Response
 
 from crmApp.models import UserProfile
 from crmApp.serializers import UserProfileSerializer, UserSerializer
+from crmApp.utils.profile_context import get_user_active_profile
+from crmApp.utils.queries import find_by_id
 
 
 class RoleSelectionViewSet(viewsets.ViewSet):
@@ -20,25 +22,22 @@ class RoleSelectionViewSet(viewsets.ViewSet):
     """
     permission_classes = [IsAuthenticated]
     
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    def _get_profiles(self):
+        return UserProfile.objects.filter(
+            user=self.request.user,
+            status='active'
+        ).select_related('user', 'organization')
+    
+    @action(detail=False, methods=['get'])
     def available_roles(self, request):
         """
         Get all available roles/profiles for the current user.
         Returns active profiles across all organizations.
         """
-        user = request.user
-        profiles = UserProfile.objects.filter(
-            user=user,
-            status='active'
-        ).select_related('organization')
-        
-        serializer = UserProfileSerializer(profiles, many=True)
-        return Response({
-            'profiles': serializer.data,
-            'count': profiles.count()
-        })
+        profiles = UserProfileSerializer(self._get_profiles(), many=True).data
+        return Response({'profiles': profiles, 'count': len(profiles)})
     
-    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['post'])
     def select_role(self, request):
         """
         Select a specific role/profile to use.
@@ -50,71 +49,31 @@ class RoleSelectionViewSet(viewsets.ViewSet):
         }
         """
         profile_id = request.data.get('profile_id')
-        
         if not profile_id:
-            return Response(
-                {'error': 'profile_id is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'profile_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         
-        try:
-            # Get the requested profile
-            profile = UserProfile.objects.select_related('organization').get(
-                id=profile_id,
-                user=request.user,
-                status='active'
-            )
-        except UserProfile.DoesNotExist:
-            return Response(
-                {'error': 'Profile not found or not active'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+        profile = find_by_id(self._get_profiles(), profile_id)
+        if not profile:
+            return Response({'error': 'Profile not found or not active'}, status=status.HTTP_404_NOT_FOUND)
         
-        # Mark all user profiles as non-primary
-        UserProfile.objects.filter(
-            user=request.user
-        ).update(is_primary=False)
+        with transaction.atomic():
+            UserProfile.objects.filter(user=request.user).update(is_primary=False)
+            profile.is_primary = True
+            profile.save(update_fields=['is_primary'])
         
-        # Mark selected profile as primary
-        profile.is_primary = True
-        profile.save(update_fields=['is_primary'])
-        
-        # Return updated user data
-        user_serializer = UserSerializer(request.user)
         return Response({
             'message': f'Switched to {profile.get_profile_type_display()} role',
-            'user': user_serializer.data,
+            'user': UserSerializer(request.user).data,
             'active_profile': UserProfileSerializer(profile).data
         })
     
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'])
     def current_role(self, request):
         """
         Get the current active role/profile.
         Returns the primary profile if set, or the first active profile.
         """
-        user = request.user
-        
-        # Try to get primary profile
-        profile = UserProfile.objects.filter(
-            user=user,
-            is_primary=True,
-            status='active'
-        ).select_related('organization').first()
-        
-        # If no primary, get first active profile
+        profile = get_user_active_profile(request.user)
         if not profile:
-            profile = UserProfile.objects.filter(
-                user=user,
-                status='active'
-            ).select_related('organization').first()
-        
-        if not profile:
-            return Response(
-                {'error': 'No active profile found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
-        
-        return Response({
-            'profile': UserProfileSerializer(profile).data
-        })
+            return Response({'error': 'No active profile found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'profile': UserProfileSerializer(profile).data})

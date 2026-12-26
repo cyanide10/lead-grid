@@ -6,7 +6,7 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { IssueStats, IssueFilters, IssuesTable, ClientRaiseIssueModal } from '@/components/client-issues';
 import { ErrorState } from '@/components/common';
 import type { Issue as ComponentIssue } from '@/components/client-issues';
-import { useIssues, useIssueStats } from '../hooks'/useIssues';
+import { useIssues, useIssueStats } from '../hooks/useIssues';
 import { issueService } from '../services/issue.service';
 import type { Issue as BackendIssue, IssuePriority, ClientRaiseIssueData } from '../types';
 import { toaster } from '@/components/ui/toaster';

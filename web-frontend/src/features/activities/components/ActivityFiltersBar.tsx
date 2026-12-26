@@ -24,9 +24,8 @@ const typeOptions = [
 const statusOptions = [
   { value: 'all', label: 'All Status' },
   { value: 'completed', label: 'Completed' },
-  { value: 'pending', label: 'Pending' },
+  { value: 'in_progress', label: 'In Progress' },
   { value: 'scheduled', label: 'Scheduled' },
-  { value: 'failed', label: 'Failed' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
 

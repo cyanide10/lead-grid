@@ -11,10 +11,8 @@ class AuditLoggingMixin:
     """
     Mixin to ensure audit logging works by setting current_user before operations.
     
-    Add this to any ViewSet that should have its operations logged:
-    
-    class MyViewSet(AuditLoggingMixin, viewsets.ModelViewSet):
-        ...
+    No longer needed: the audit log gets the user from the request itself, in all views
+    (see get_current_user in crmApp/middleware/organization_context.py).
     """
     
     def _set_audit_user(self):

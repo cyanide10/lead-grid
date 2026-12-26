@@ -67,23 +67,10 @@ fun CustomerCreateIssueScreen(
     LaunchedEffect(Unit) {
         loadingOrganizations = true
         try {
-            val response = ApiClient.organizationApiService.getAllOrganizationsForIssues()
-            if (response.isSuccessful) {
-                organizations = response.body() ?: emptyList()
-                android.util.Log.d("CustomerCreateIssue", "Loaded ${organizations.size} organizations")
-                
-                // Auto-select user's primary organization if available
-                val userOrgId = UserSession.currentProfile?.organizationId
-                if (userOrgId != null && organizations.any { it.id == userOrgId }) {
-                    selectedOrganization = userOrgId
-                    android.util.Log.d("CustomerCreateIssue", "Auto-selected user's primary org: $userOrgId")
-                } else if (organizations.isNotEmpty()) {
-                    selectedOrganization = organizations.first().id
-                    android.util.Log.d("CustomerCreateIssue", "Auto-selected first org: ${organizations.first().id}")
-                }
-            } else {
-                android.util.Log.e("CustomerCreateIssue", "Failed to load organizations: ${response.code()}")
-            }
+            organizations = ApiClient.organizationApiService.getAllOrganizationsForIssues()
+            // Select the user's own organization if there is one
+            val userOrgId = UserSession.currentProfile?.organizationId
+            selectedOrganization = (organizations.find { it.id == userOrgId } ?: organizations.firstOrNull())?.id
         } catch (e: Exception) {
             android.util.Log.e("CustomerCreateIssue", "Failed to load organizations: ${e.message}", e)
         } finally {

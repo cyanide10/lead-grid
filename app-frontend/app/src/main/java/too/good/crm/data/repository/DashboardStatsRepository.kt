@@ -1,5 +1,8 @@
 package too.good.crm.data.repository
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import retrofit2.HttpException
 import too.good.crm.data.NetworkResult
 import too.good.crm.data.api.ApiClient
 import too.good.crm.data.safeApiCall
@@ -13,74 +16,41 @@ import too.good.crm.data.model.QuickStats
 /**
  * Dashboard Statistics Repository
  * Handles analytics and dashboard data operations
- * 
- * Note: Analytics endpoints have been removed from backend.
- * This repository now calculates stats from individual resource endpoints.
  */
 class DashboardStatsRepository {
-    private val apiService = ApiClient.analyticsApiService
-    private val customerService = ApiClient.customerApiService
-    private val leadService = ApiClient.leadApiService
-    private val dealService = ApiClient.dealApiService
-    private val activityService = ApiClient.activityApiService
+    private val apiService get() = ApiClient.analyticsApiService
 
     /**
-     * Get comprehensive dashboard statistics
-     * Calculates stats from individual API endpoints
+     * Get the numbers for the dashboard
+     * 
+     * They don't come from analytics/dashboard-stats/, because that needs the permission
+     * for analytics, which not everyone with a dashboard has.
      */
-    suspend fun getDashboardStats(
-        startDate: String? = null,
-        endDate: String? = null
-    ): NetworkResult<DashboardStats> {
-        return try {
-            // Fetch data from individual services
-            val customersResponse = customerService.getCustomers()
-            val leadsResponse = leadService.getLeads()
-            val dealsResponse = dealService.getDeals()
-            val activitiesResponse = activityService.getActivities()
-
-            // Extract data from responses (handle Response wrapper)
-            val customers = customersResponse.body()?.results ?: emptyList()
-            val leads = leadsResponse.results
-            val deals = dealsResponse.results
-            val activities = activitiesResponse.results.take(10)
-
-            // Calculate statistics
-            val totalCustomers = customers.size
-            val totalLeads = leads.size
-            val totalDeals = deals.size
-            
-            val wonDeals = deals.filter { it.isWon }
-            val wonDealsCount = wonDeals.size
-            val lostDeals = deals.filter { it.isLost }
-            val lostDealsCount = lostDeals.size
-            
-            val totalRevenue = wonDeals.sumOf { it.value.toDoubleOrNull() ?: 0.0 }
-            val activeDealsValue = deals
-                .filter { !it.isWon && !it.isLost }
-                .sumOf { it.value.toDoubleOrNull() ?: 0.0 }
-            
-            val conversionRate = if (totalDeals > 0) {
-                (wonDealsCount.toDouble() / totalDeals.toDouble()) * 100
-            } else 0.0
-
-            // Create DashboardStats object
-            val stats = DashboardStats(
-                totalLeads = totalLeads,
-                totalDeals = totalDeals,
-                totalCustomers = totalCustomers,
-                totalRevenue = totalRevenue,
-                activeDealsValue = activeDealsValue,
-                wonDealsCount = wonDealsCount,
-                lostDealsCount = lostDealsCount,
-                conversionRate = conversionRate,
-                recentActivities = null // ActivityListItem doesn't match Activity type
+    suspend fun getDashboardStats(): NetworkResult<DashboardStats> = safeApiCall {
+        coroutineScope {
+            val customers = async { countCustomers() }
+            val leads = async { ApiClient.leadApiService.getLeads(pageSize = 1).count }
+            val deals = ApiClient.dealApiService.getDealStats()
+            DashboardStats(
+                totalLeads = leads.await(),
+                totalDeals = deals.totalDeals,
+                totalCustomers = customers.await(),
+                totalRevenue = deals.wonValue,
+                activeDealsValue = deals.openValue,
+                wonDealsCount = deals.won,
+                lostDealsCount = deals.lost,
+                conversionRate = if (deals.totalDeals > 0) deals.won * 100.0 / deals.totalDeals else 0.0
             )
-
-            NetworkResult.Success(stats)
-        } catch (e: Exception) {
-            NetworkResult.Exception(e)
         }
+    }
+    
+    /**
+     * Employees without the permission for customers see 0
+     */
+    private suspend fun countCustomers(): Int = try {
+        ApiClient.customerApiService.getCustomers(pageSize = 1).count
+    } catch (e: HttpException) {
+        0
     }
     
     /**

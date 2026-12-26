@@ -1,193 +1,60 @@
 /**
  * Error handling utilities
- * Standardized error handling and formatting across the application
+ * For the errors of the API client (see APIError in lib/apiClient) and any other error.
  */
+import type { APIError } from '@/lib/apiClient';
 
-export interface AppError {
-  message: string;
-  code?: string;
-  status?: number;
-  field?: string;
-  details?: Record<string, any>;
-}
+type AnyError = Partial<APIError> | Error | null | undefined;
+
+// Titles that say nothing to the user. What went wrong is in the details, if anywhere.
+const NOT_HELPFUL = /^(An error occurred|Validation Error|Bad Request|Not Found|Request failed with status code \d+)$/;
 
 /**
- * Extract user-friendly error message from API error response
+ * Get the messages about single fields, for the fields of a form
  */
-export const extractErrorMessage = (error: any): string => {
-  // Check for response data
-  if (error?.response?.data) {
-    const data = error.response.data;
-    
-    // Handle Django REST Framework validation errors
-    if (typeof data === 'object') {
-      // Non-field errors
-      if (data.non_field_errors) {
-        return Array.isArray(data.non_field_errors) 
-          ? data.non_field_errors[0] 
-          : data.non_field_errors;
-      }
-      
-      // Detail error
-      if (data.detail) {
-        return typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
-      }
-      
-      // Message error
-      if (data.message) {
-        return data.message;
-      }
-      
-      // Field-specific errors - return first field error
-      const fieldErrors = Object.entries(data)
-        .filter(([key]) => !['status', 'code'].includes(key))
-        .map(([field, errors]) => {
-          const errorMsg = Array.isArray(errors) ? errors[0] : errors;
-          return `${field}: ${errorMsg}`;
-        });
-      
-      if (fieldErrors.length > 0) {
-        return fieldErrors[0];
-      }
-    }
-    
-    // If data is a string
-    if (typeof data === 'string') {
-      return data;
+export const getFieldErrors = (error: unknown): Record<string, string> => {
+  const errors = (error as AnyError as Partial<APIError>)?.errors ?? {};
+  return Object.fromEntries(
+    Object.entries(errors)
+      .map(([field, messages]) => [field, [messages].flat()[0]])
+      .filter(([, message]) => typeof message === 'string')
+  );
+};
+
+/**
+ * Get what to tell the user about an error: the server's reason if it gave one,
+ * or else the fallback.
+ */
+export const getErrorMessage = (error: unknown, fallback = 'An unexpected error occurred. Please try again.'): string => {
+  if (typeof error === 'string') return error;
+
+  const status = getErrorStatus(error) ?? 0;
+  if (status >= 400 && status < 500) {
+    const [field, message] = Object.entries(getFieldErrors(error))[0] ?? [];
+    if (field && message) {
+      // "This field is required." needs the name of the field
+      return /^This (field|value)/.test(message) && field !== 'non_field_errors'
+        ? `${field.charAt(0).toUpperCase()}${field.slice(1).replace(/_/g, ' ')}: ${message}`
+        : message;
     }
   }
-  
-  // Check for error message
-  if (error?.message) {
-    return error.message;
-  }
-  
-  // Default error
-  return 'An unexpected error occurred. Please try again.';
+
+  const message = (error as AnyError)?.message;
+  return message && !NOT_HELPFUL.test(message) ? message : fallback;
 };
 
 /**
- * Parse API error into structured AppError object
+ * Get the HTTP status of an error: 0 if the server didn't answer, undefined if
+ * the error isn't from the API
  */
-export const parseApiError = (error: any): AppError => {
-  const message = extractErrorMessage(error);
-  const status = error?.response?.status;
-  const code = error?.response?.data?.code || error?.code;
-  
-  return {
-    message,
-    status,
-    code,
-    details: error?.response?.data,
-  };
-};
+export const getErrorStatus = (error: unknown): number | undefined => (error as Partial<APIError> | undefined)?.status;
 
-/**
- * Format validation errors for form display
- */
-export const formatValidationErrors = (error: any): Record<string, string> => {
-  const errors: Record<string, string> = {};
-  
-  if (error?.response?.data && typeof error.response.data === 'object') {
-    Object.entries(error.response.data).forEach(([field, messages]) => {
-      if (Array.isArray(messages)) {
-        errors[field] = messages[0];
-      } else if (typeof messages === 'string') {
-        errors[field] = messages;
-      }
-    });
-  }
-  
-  return errors;
-};
+export const isNetworkError = (error: unknown): boolean => getErrorStatus(error) === 0;
 
-/**
- * Check if error is network-related
- */
-export const isNetworkError = (error: any): boolean => {
-  return !error?.response && error?.request;
-};
+export const isAuthError = (error: unknown): boolean => [401, 403].includes(getErrorStatus(error) ?? -1);
 
-/**
- * Check if error is authentication-related
- */
-export const isAuthError = (error: any): boolean => {
-  return error?.response?.status === 401 || error?.response?.status === 403;
-};
+export const isValidationError = (error: unknown): boolean => getErrorStatus(error) === 400;
 
-/**
- * Check if error is validation-related
- */
-export const isValidationError = (error: any): boolean => {
-  return error?.response?.status === 400;
-};
+export const isNotFoundError = (error: unknown): boolean => getErrorStatus(error) === 404;
 
-/**
- * Check if error is not found
- */
-export const isNotFoundError = (error: any): boolean => {
-  return error?.response?.status === 404;
-};
-
-/**
- * Check if error is server error
- */
-export const isServerError = (error: any): boolean => {
-  const status = error?.response?.status;
-  return status && status >= 500 && status < 600;
-};
-
-/**
- * Get error status code
- */
-export const getErrorStatus = (error: any): number | undefined => {
-  return error?.response?.status;
-};
-
-/**
- * Log error to console (can be extended to send to logging service)
- */
-export const logError = (error: any, context?: string): void => {
-  const appError = parseApiError(error);
-  
-  console.error(`[${context || 'Error'}]`, {
-    message: appError.message,
-    status: appError.status,
-    code: appError.code,
-    details: appError.details,
-    originalError: error,
-  });
-};
-
-/**
- * Handle error with toast notification (to be used with toaster)
- */
-export const handleErrorWithToast = (
-  error: any,
-  toaster: any,
-  context?: string
-): void => {
-  const message = extractErrorMessage(error);
-  logError(error, context);
-  
-  toaster.create({
-    title: 'Error',
-    description: message,
-    type: 'error',
-    duration: 5000,
-  });
-};
-
-export default {
-  extractErrorMessage,
-  parseApiError,
-  formatValidationErrors,
-  isNetworkError,
-  isAuthError,
-  isValidationError,
-  isNotFoundError,
-  isServerError,
-  getErrorStatus,
-  logError,
-  handleErrorWithToast,
-};
+export const isServerError = (error: unknown): boolean => (getErrorStatus(error) ?? 0) >= 500;

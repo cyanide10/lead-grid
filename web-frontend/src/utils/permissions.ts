@@ -64,6 +64,9 @@ export interface PermissionCheckResult {
  * Handles plural/singular variations
  */
 export function normalizeResource(resource: string): string {
+  if (resource.endsWith('ies')) {
+    return `${resource.slice(0, -3)}y`; // activities → activity
+  }
   // Remove trailing 's' for singular form
   if (resource.endsWith('s') && resource.length > 1) {
     return resource.slice(0, -1);

@@ -4,6 +4,7 @@ Role-Based Access Control serializers
 
 from rest_framework import serializers
 from crmApp.models import Permission, Role, RolePermission, UserRole
+from .mixins import RelatedIdField
 
 
 class PermissionSerializer(serializers.ModelSerializer):
@@ -15,7 +16,7 @@ class PermissionSerializer(serializers.ModelSerializer):
             'id', 'organization', 'resource', 'action',
             'description', 'is_system_permission', 'created_at'
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'organization', 'created_at']
 
 
 class RoleSerializer(serializers.ModelSerializer):
@@ -31,7 +32,7 @@ class RoleSerializer(serializers.ModelSerializer):
             'is_system_role', 'is_active', 'created_at', 'updated_at',
             'permissions', 'permission_count', 'user_count'
         ]
-        read_only_fields = ['id', 'slug', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'organization', 'slug', 'created_at', 'updated_at']
     
     def get_permission_count(self, obj):
         return obj.role_permissions.count()
@@ -91,7 +92,7 @@ class RolePermissionSerializer(serializers.ModelSerializer):
 class UserRoleSerializer(serializers.ModelSerializer):
     """Serializer for user-role assignments"""
     role = RoleSerializer(read_only=True)
-    role_id = serializers.IntegerField(write_only=True)
+    role_id = RelatedIdField(Role, write_only=True)
     
     class Meta:
         model = UserRole
@@ -99,4 +100,4 @@ class UserRoleSerializer(serializers.ModelSerializer):
             'id', 'user', 'organization', 'role',
             'role_id', 'is_active', 'assigned_at'
         ]
-        read_only_fields = ['id', 'assigned_at']
+        read_only_fields = ['id', 'organization', 'assigned_at']

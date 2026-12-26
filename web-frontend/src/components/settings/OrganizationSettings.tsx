@@ -6,6 +6,7 @@ import CustomSelect from '../ui/CustomSelect';
 import { FiGlobe, FiMail, FiPhone, FiPlus, FiBriefcase } from 'react-icons/fi';
 import { organizationService, type Organization } from '@/services/organization.service';
 import { toaster } from '../ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { useProfile } from '@/contexts/ProfileContext';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -108,9 +109,7 @@ const OrganizationSettings = () => {
     try {
       setIsSaving(true);
       
-      console.log('About to call updateOrganization...');
-      
-      const result = await organizationService.updateOrganization(organization.id, {
+      await organizationService.updateOrganization(organization.id, {
         name: formData.organizationName,
         industry: formData.industry,
         website: formData.website,
@@ -128,8 +127,6 @@ const OrganizationSettings = () => {
         },
       });
       
-      console.log('Update successful:', result);
-
       toaster.create({
         title: 'Success',
         description: 'Organization settings updated successfully',
@@ -151,33 +148,14 @@ const OrganizationSettings = () => {
         console.warn('Failed to refresh profiles after organization update:', refreshError);
         // Non-critical error - profiles will refresh on next page load
       }
-    } catch (error: any) {
-      console.log('CATCH BLOCK REACHED!');
-      
-      let errorMessage = 'Failed to update organization settings';
-      
-      // Try multiple ways to extract the error message
-      if (error.errors?.name) {
-        // DRF field error format
-        errorMessage = Array.isArray(error.errors.name) 
-          ? error.errors.name[0] 
-          : error.errors.name;
-      } else if (error.message) {
-        // Generic error message
-        errorMessage = error.message;
-      }
-      
-      console.log('About to show toast with message:', errorMessage);
-      
-      // Always show the toast
+    } catch (error) {
+      console.error('Failed to update organization:', error);
       toaster.create({
         title: 'Error',
-        description: errorMessage,
+        description: getErrorMessage(error, 'Failed to update organization settings'),
         type: 'error',
         duration: 5000,
       });
-      
-      console.log('Toast create called');
     } finally {
       setIsSaving(false);
     }
@@ -267,28 +245,11 @@ const OrganizationSettings = () => {
         console.warn('Failed to refresh profiles after organization creation:', refreshError);
         // Non-critical error - profiles will refresh on next page load
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to create organization:', error);
-      
-      // Handle validation errors
-      const errorData = error.response?.data || error.errors || {};
-      let errorMessage = 'Failed to create organization';
-      
-      if (errorData.name) {
-        errorMessage = `Name: ${errorData.name[0]}`;
-      } else if (errorData.email) {
-        errorMessage = `Email: ${errorData.email[0]}`;
-      } else if (errorData.website) {
-        errorMessage = `Website: ${errorData.website[0]}`;
-      } else if (errorData.detail) {
-        errorMessage = errorData.detail;
-      } else if (error.message) {
-        errorMessage = error.message;
-      }
-      
       toaster.create({
         title: 'Error',
-        description: errorMessage,
+        description: getErrorMessage(error, 'Failed to create organization'),
         type: 'error',
       });
     } finally {

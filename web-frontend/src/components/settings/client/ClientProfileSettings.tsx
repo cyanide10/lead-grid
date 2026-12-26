@@ -3,6 +3,7 @@ import { Box, Button, Input, VStack, HStack, Text, Grid } from '@chakra-ui/react
 import { Card } from '../../common';
 import { Field } from '../../ui/field';
 import { toaster } from '../../ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { FiUser, FiMail, FiPhone, FiCamera } from 'react-icons/fi';
 import { useCurrentUserProfile, useUpdateProfile } from '@/hooks/useUser';
 
@@ -55,14 +56,11 @@ const ClientProfileSettings = () => {
         type: 'success',
         duration: 3000,
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to update profile:', error);
-      const errorMsg = error.response?.data?.detail || 
-                       error.response?.data?.error || 
-                       'Failed to update profile. Please try again.';
       toaster.create({
         title: 'Update Failed',
-        description: errorMsg,
+        description: getErrorMessage(error, 'Failed to update profile. Please try again.'),
         type: 'error',
         duration: 4000,
       });

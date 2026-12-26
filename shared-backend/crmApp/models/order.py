@@ -2,14 +2,16 @@
 Order management models for tracking purchases and service orders.
 """
 from django.db import models
-from .base import TimestampedModel, CodeMixin, StatusMixin
+from .base import CodeMixin, NumberedModel, StatusMixin, TimestampedModel
 
 
-class Order(TimestampedModel, CodeMixin, StatusMixin):
+class Order(NumberedModel, CodeMixin, StatusMixin):
     """
     Order model for managing purchase orders and service orders.
     Tracks orders from vendors and for customers.
     """
+    number_field = 'order_number'
+    number_prefix = 'ORD'
     
     ORDER_TYPE_CHOICES = [
         ('purchase', 'Purchase Order'),
@@ -26,6 +28,7 @@ class Order(TimestampedModel, CodeMixin, StatusMixin):
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
     ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     
     organization = models.ForeignKey(
         'Organization',
@@ -124,27 +127,6 @@ class Order(TimestampedModel, CodeMixin, StatusMixin):
     
     def __str__(self):
         return f"{self.order_number}: {self.title}"
-    
-    def save(self, *args, **kwargs):
-        """Generate order number if not provided."""
-        if not self.order_number:
-            # Generate order number: ORD-YYYY-NNNN
-            from django.utils import timezone
-            year = timezone.now().year
-            last_order = Order.objects.filter(
-                organization=self.organization,
-                order_number__startswith=f'ORD-{year}'
-            ).order_by('-order_number').first()
-            
-            if last_order:
-                last_num = int(last_order.order_number.split('-')[-1])
-                new_num = last_num + 1
-            else:
-                new_num = 1
-            
-            self.order_number = f'ORD-{year}-{new_num:04d}'
-        
-        super().save(*args, **kwargs)
 
 
 class OrderItem(TimestampedModel):
@@ -181,6 +163,6 @@ class OrderItem(TimestampedModel):
     
     def save(self, *args, **kwargs):
         """Calculate total price if not provided."""
-        if self.quantity and self.unit_price and not self.total_price:
+        if not self.total_price:
             self.total_price = self.quantity * self.unit_price
         super().save(*args, **kwargs)

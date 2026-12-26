@@ -6,7 +6,6 @@ import os
 import logging
 from typing import Optional
 from django.conf import settings
-from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,7 @@ class SMSService:
         """
         if not self.is_twilio_configured:
             # Log-only mode for development/testing
-            logger.info(f"[SMS] Would send to {to_phone}: {message}")
+            logger.info(f"[SMS] Would send a message to {to_phone}")
             logger.warning(
                 "SMS not actually sent - Twilio not configured. "
                 "In production, configure Twilio credentials to send real SMS."

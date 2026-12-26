@@ -62,7 +62,7 @@ interface DealApiService {
     @PATCH("deals/{id}/")
     suspend fun patchDeal(
         @Path("id") id: Int,
-        @Body updates: Map<String, Any>
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
     ): Deal
     
     /**
@@ -77,7 +77,7 @@ interface DealApiService {
      * POST /api/deals/{id}/mark_won/
      */
     @POST("deals/{id}/mark_won/")
-    suspend fun markDealWon(@Path("id") id: Int): Deal
+    suspend fun markDealWon(@Path("id") id: Int): DealResponse
     
     /**
      * Mark deal as lost
@@ -86,15 +86,15 @@ interface DealApiService {
     @POST("deals/{id}/mark_lost/")
     suspend fun markDealLost(
         @Path("id") id: Int,
-        @Body body: Map<String, String>? = null // {"lost_reason": "..."}
-    ): Deal
+        @Body body: Map<String, String> = emptyMap() // {"lost_reason": "..."}
+    ): DealResponse
     
     /**
      * Reopen a closed deal
      * POST /api/deals/{id}/reopen/
      */
     @POST("deals/{id}/reopen/")
-    suspend fun reopenDeal(@Path("id") id: Int): Deal
+    suspend fun reopenDeal(@Path("id") id: Int): DealResponse
     
     /**
      * Move deal to different stage
@@ -104,14 +104,14 @@ interface DealApiService {
     suspend fun moveDealStage(
         @Path("id") id: Int,
         @Body body: Map<String, Int> // {"stage_id": 123}
-    ): Deal
+    ): DealResponse
     
     /**
      * Get deal statistics
      * GET /api/deals/stats/
      */
     @GET("deals/stats/")
-    suspend fun getDealStats(): Map<String, Any>
+    suspend fun getDealStats(): DealStats
     
     // ========== Pipeline Endpoints ==========
     
@@ -134,7 +134,7 @@ interface DealApiService {
      * POST /api/pipelines/{id}/set_default/
      */
     @POST("pipelines/{id}/set_default/")
-    suspend fun setDefaultPipeline(@Path("id") id: Int): Pipeline
+    suspend fun setDefaultPipeline(@Path("id") id: Int): PipelineResponse
     
     /**
      * Reorder pipeline stages
@@ -154,7 +154,8 @@ interface DealApiService {
      */
     @GET("pipeline-stages/")
     suspend fun getPipelineStages(
-        @Query("pipeline") pipelineId: Int
-    ): List<PipelineStage>
+        @Query("pipeline") pipelineId: Int,
+        @Query("page_size") pageSize: Int = 100
+    ): PaginatedResponse<PipelineStage>
 }
 

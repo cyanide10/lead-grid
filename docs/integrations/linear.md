@@ -18,7 +18,7 @@ Issues raised in the CRM can be copied to a [Linear](https://linear.app) team an
    python manage.py configure_linear --organization-name "My Org" --team-id "TEAM_ID"
    ```
 
-5. To receive changes made in Linear, add a webhook there that points to `https://<backend>/api/webhooks/linear/`, and set its signing secret as `LINEAR_WEBHOOK_SECRET`.
+5. To receive changes made in Linear, add a webhook there that points to `https://<backend>/api/webhooks/linear/`, and set its signing secret as `LINEAR_WEBHOOK_SECRET`. Without the secret, the backend refuses its events.
 
 Give each organization its own team. Without one, issues go to `LINEAR_TEAM_ID`, whose default is a hard-coded ID from the original project. Set your own.
 
@@ -53,4 +53,4 @@ The API has the same actions: `POST /api/issues/{id}/sync_to_linear/`, `POST /ap
 
 ## Code
 
-`services/linear_service.py` is the API client. `services/issue_linear_service.py` holds the sync logic, and `views/linear_webhook.py` receives changes. If `LINEAR_WEBHOOK_SECRET` is empty, the webhook accepts any request.
+`services/linear_service.py` is the API client. `services/issue_linear_service.py` holds the sync logic, and `views/linear_webhook.py` receives changes and checks their signature.

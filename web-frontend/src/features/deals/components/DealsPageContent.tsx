@@ -14,7 +14,7 @@ import {
   type EditDealData 
 } from './index';
 import { PageHeader, StandardButton } from '@/components/common';
-import type { MappedDeal } from '@/hooks/useDealsPage';
+import type { MappedDeal } from '../hooks/useDealsPage';
 import type { PermissionActions } from '@/hooks/usePermissionActions';
 
 interface DealsPageContentProps {

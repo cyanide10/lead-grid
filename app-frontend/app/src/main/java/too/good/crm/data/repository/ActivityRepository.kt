@@ -10,7 +10,7 @@ import too.good.crm.data.safeApiCall
  * Handles all activity-related data operations
  */
 class ActivityRepository {
-    private val apiService = ApiClient.activityApiService
+    private val apiService get() = ApiClient.activityApiService
     
     /**
      * Get all activities with optional filters
@@ -159,24 +159,17 @@ class ActivityRepository {
     )
     
     /**
-     * Get activities for a lead
+     * Get the next activities that are planned (at most 10)
      */
-    suspend fun getLeadActivities(leadId: Int): NetworkResult<ActivitiesListResponse> {
-        return getActivities(lead = leadId)
+    suspend fun getUpcomingActivities(): NetworkResult<List<ActivityListItem>> = safeApiCall {
+        apiService.getUpcomingActivities()
     }
     
     /**
-     * Get activities for a customer
+     * Get the planned activities whose time has passed
      */
-    suspend fun getCustomerActivities(customerId: Int): NetworkResult<ActivitiesListResponse> {
-        return getActivities(customer = customerId)
-    }
-    
-    /**
-     * Get activities for a deal
-     */
-    suspend fun getDealActivities(dealId: Int): NetworkResult<ActivitiesListResponse> {
-        return getActivities(deal = dealId)
+    suspend fun getOverdueActivities(): NetworkResult<List<ActivityListItem>> = safeApiCall {
+        apiService.getOverdueActivities()
     }
     
     /**

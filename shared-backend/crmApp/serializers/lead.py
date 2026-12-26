@@ -2,9 +2,16 @@
 Lead related serializers
 """
 
+import logging
+
 from rest_framework import serializers
-from crmApp.models import Lead, Customer, LeadStageHistory
+
+from crmApp.models import Employee, Lead, LeadStageHistory, PipelineStage
+from crmApp.services import sales_pipeline
 from .employee import EmployeeListSerializer
+from .mixins import FullAnswerMixin, RelatedIdField
+
+logger = logging.getLogger(__name__)
 
 
 class LeadListSerializer(serializers.ModelSerializer):
@@ -113,13 +120,14 @@ class LeadSerializer(serializers.ModelSerializer):
     
     def get_stage_history(self, obj):
         """Get stage history for the lead"""
-        from crmApp.models import LeadStageHistory
         history = LeadStageHistory.objects.filter(lead=obj).order_by('-created_at')[:20]  # Last 20 entries
         return LeadStageHistorySerializer(history, many=True).data
 
 
-class LeadCreateSerializer(serializers.ModelSerializer):
+class LeadCreateSerializer(FullAnswerMixin, serializers.ModelSerializer):
     """Serializer for creating leads"""
+    answer_serializer = LeadSerializer
+    
     assigned_to_id = serializers.IntegerField(required=False, allow_null=True, write_only=True)
     zip_code = serializers.CharField(source='postal_code', required=False, allow_null=True)
     
@@ -137,118 +145,25 @@ class LeadCreateSerializer(serializers.ModelSerializer):
         }
     
     def create(self, validated_data):
-        """Custom create to handle assigned_to_id, ensure Decimal conversion, and set default stage"""
-        from decimal import Decimal
-        import logging
-        logger = logging.getLogger(__name__)
-        
-        assigned_to_id = validated_data.pop('assigned_to_id', None)
-        
-        # Get organization from validated_data or context
-        # The organization should be set by perform_create in the viewset, but we handle it here as fallback
-        organization = validated_data.get('organization')
-        if not organization:
-            # Try to get from context (set by viewset)
-            request = self.context.get('request')
-            if request:
-                # Get organization from request context (set by middleware or viewset)
-                if hasattr(request.user, 'current_organization') and request.user.current_organization:
-                    organization = request.user.current_organization
-                elif hasattr(request.user, 'active_profile') and request.user.active_profile:
-                    organization = request.user.active_profile.organization
-        
+        """Create the lead in the first stage of the pipeline"""
+        organization = validated_data.pop('organization', None)
         if not organization:
             raise serializers.ValidationError({
                 'organization': 'Organization is required. Please ensure you have an active profile.'
             })
         
-        # Set organization in validated_data
-        validated_data['organization'] = organization
+        # Ignored if it isn't an employee of the organization
+        validated_data['assigned_to'] = Employee.objects.filter(
+            id=validated_data.pop('assigned_to_id', None),
+            organization=organization
+        ).first()
         
-        # Ensure estimated_value is Decimal if provided
-        if 'estimated_value' in validated_data and validated_data['estimated_value'] is not None:
-            try:
-                if not isinstance(validated_data['estimated_value'], Decimal):
-                    validated_data['estimated_value'] = Decimal(str(validated_data['estimated_value']))
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Error converting estimated_value to Decimal: {e}")
-                # Remove invalid estimated_value
-                validated_data.pop('estimated_value', None)
-        
-        # Set default stage to "Lead" stage if not provided
-        if organization and 'stage' not in validated_data:
-            try:
-                from crmApp.models import Pipeline, PipelineStage
-                # Get or create default pipeline
-                pipeline = Pipeline.objects.filter(
-                    organization=organization,
-                    is_active=True
-                ).order_by('-is_default', '-created_at').first()
-                
-                if pipeline:
-                    # Find "Lead" stage (case-insensitive match)
-                    lead_stage = PipelineStage.objects.filter(
-                        pipeline=pipeline,
-                        name__icontains='lead'
-                    ).order_by('order').first()
-                    
-                    # If no "Lead" stage found, get first stage
-                    if not lead_stage:
-                        lead_stage = PipelineStage.objects.filter(
-                            pipeline=pipeline
-                        ).order_by('order').first()
-                    
-                    if lead_stage:
-                        validated_data['stage'] = lead_stage
-            except Exception as e:
-                logger.warning(f"Error setting default stage for lead: {e}")
-        
-        try:
-            lead = Lead.objects.create(**validated_data)
-        except Exception as e:
-            logger.error(f"Error creating lead: {str(e)}", exc_info=True)
-            raise
-        
-        if assigned_to_id:
-            from crmApp.models import Employee
-            try:
-                employee = Employee.objects.get(id=assigned_to_id, organization=lead.organization)
-                lead.assigned_to = employee
-                lead.save()
-            except Employee.DoesNotExist:
-                pass  # Silently ignore if employee doesn't exist
-        
-        # Create initial stage history entry if stage is set
-        if lead.stage:
-            try:
-                from crmApp.models import LeadStageHistory
-                # Get current user's employee profile if available
-                request = self.context.get('request')
-                employee = None
-                if request and request.user:
-                    try:
-                        from crmApp.models import Employee
-                        employee = Employee.objects.filter(
-                            user=request.user,
-                            organization=lead.organization,
-                            status='active'
-                        ).first()
-                    except Exception:
-                        pass
-                
-                LeadStageHistory.objects.create(
-                    lead=lead,
-                    organization=lead.organization,
-                    stage=lead.stage,
-                    previous_stage=None,
-                    changed_by=employee,
-                    notes='Lead created with initial stage'
-                )
-                logger.info(f"Created initial stage history for lead {lead.id}: {lead.stage.name}")
-            except Exception as e:
-                logger.warning(f"Failed to create initial stage history for lead {lead.id}: {str(e)}", exc_info=True)
-        
-        return lead
+        request = self.context.get('request')
+        return sales_pipeline.create_lead(
+            organization,
+            user=request.user if request else None,
+            **validated_data
+        )
     
     def validate_email(self, value):
         """Validate email format and uniqueness within organization"""
@@ -302,28 +217,12 @@ class LeadCreateSerializer(serializers.ModelSerializer):
         return value
     
     def validate_estimated_value(self, value):
-        """Validate estimated value is positive and convert to Decimal"""
-        from decimal import Decimal, InvalidOperation
-        
-        if value is None:
-            return None
-            
-        if value < 0:
+        """Validate estimated value is positive"""
+        if value is not None and value < 0:
             raise serializers.ValidationError(
                 "Estimated value cannot be negative."
             )
-        
-        # Convert to Decimal if it's not already
-        try:
-            if isinstance(value, str):
-                return Decimal(value)
-            elif isinstance(value, (int, float)):
-                return Decimal(str(value))
-            return value
-        except (InvalidOperation, ValueError, TypeError) as e:
-            raise serializers.ValidationError(
-                f"Invalid estimated value format: {str(e)}"
-            )
+        return value
     
     def validate(self, attrs):
         """Object-level validation"""
@@ -342,9 +241,11 @@ class LeadCreateSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class LeadUpdateSerializer(serializers.ModelSerializer):
+class LeadUpdateSerializer(FullAnswerMixin, serializers.ModelSerializer):
     """Serializer for updating leads"""
-    assigned_to_id = serializers.IntegerField(required=False, allow_null=True)
+    answer_serializer = LeadSerializer
+    
+    assigned_to_id = RelatedIdField(Employee, required=False, allow_null=True)
     stage_id = serializers.IntegerField(required=False, allow_null=True, write_only=True)
     
     class Meta:
@@ -360,71 +261,17 @@ class LeadUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         """Custom update to handle stage_id"""
         stage_id = validated_data.pop('stage_id', None)
-        previous_stage = instance.stage
-        
-        # Update stage if provided
         if stage_id is not None:
-            from crmApp.models import PipelineStage, Pipeline, LeadStageHistory
-            import logging
-            logger = logging.getLogger(__name__)
-            
-            stage = None
-            # Try to get stage by ID first (most direct approach)
-            try:
-                stage = PipelineStage.objects.get(id=stage_id)
-                logger.info(f"Found stage {stage_id} directly: {stage.name}")
-            except PipelineStage.DoesNotExist:
-                # If stage doesn't exist by ID alone, try to find it by pipeline
-                logger.warning(f"Stage {stage_id} not found directly, trying to find by pipeline...")
-                pipeline = Pipeline.objects.filter(
-                    organization=instance.organization,
-                    is_active=True
-                ).order_by('-is_default', '-created_at').first()
-                
-                if pipeline:
-                    try:
-                        stage = PipelineStage.objects.get(id=stage_id, pipeline=pipeline)
-                        logger.info(f"Found stage {stage_id} in pipeline {pipeline.id}: {stage.name}")
-                    except PipelineStage.DoesNotExist:
-                        logger.warning(f"Stage {stage_id} not found in pipeline {pipeline.id}")
-                else:
-                    logger.warning(f"No active pipeline found for organization {instance.organization.id}, but trying to use stage {stage_id} anyway")
-                    # Even without a pipeline, try to get the stage - it might be valid
-                    try:
-                        stage = PipelineStage.objects.get(id=stage_id)
-                        logger.info(f"Found stage {stage_id} without pipeline check: {stage.name}")
-                    except PipelineStage.DoesNotExist:
-                        logger.error(f"Stage {stage_id} does not exist at all")
-            
-            # Update stage if found
+            stage = PipelineStage.objects.filter(
+                id=stage_id,
+                pipeline__organization=instance.organization
+            ).first()
             if stage:
-                instance.stage = stage
-                
-                # Track stage change in history if stage actually changed
-                if previous_stage != stage:
-                    try:
-                        # Get current user's employee profile if available
-                        employee = None
-                        request = self.context.get('request')
-                        if request and request.user and hasattr(request.user, 'employee_profiles'):
-                            employee = request.user.employee_profiles.filter(
-                                organization=instance.organization
-                            ).first()
-                        
-                        LeadStageHistory.objects.create(
-                            lead=instance,
-                            organization=instance.organization,
-                            stage=stage,
-                            previous_stage=previous_stage,
-                            changed_by=employee,
-                        )
-                        logger.info(f"Created stage history for lead {instance.id}: {previous_stage} -> {stage}")
-                    except Exception as e:
-                        logger.warning(f"Failed to create stage history: {str(e)}")
+                request = self.context.get('request')
+                sales_pipeline.set_lead_stage(instance, stage, user=request.user if request else None)
             else:
                 logger.error(f"Cannot update lead {instance.id} to stage {stage_id}: stage not found")
         
-        # Update other fields
         return super().update(instance, validated_data)
 
 
@@ -434,7 +281,7 @@ class ConvertLeadSerializer(serializers.Serializer):
         choices=['individual', 'business'],
         default='business'
     )
-    assigned_to_id = serializers.IntegerField(required=False, allow_null=True)
+    assigned_to_id = RelatedIdField(Employee, required=False, allow_null=True)
     
     def validate(self, attrs):
         lead = self.context['lead']
@@ -444,65 +291,10 @@ class ConvertLeadSerializer(serializers.Serializer):
     
     def save(self):
         lead = self.context['lead']
-        validated_data = self.validated_data
-        
-        # Create customer from lead
-        customer = Customer.objects.create(
-            organization=lead.organization,
-            name=lead.name,
-            company_name=lead.organization_name,
-            email=lead.email,
-            phone=lead.phone,
-            customer_type=validated_data.get('customer_type', 'business'),
-            status='active',
-            assigned_to_id=validated_data.get('assigned_to_id'),
-            source=lead.source,
-            address=lead.address,
-            city=lead.city,
-            state=lead.state,
-            postal_code=lead.postal_code,
-            country=lead.country,
-            notes=lead.notes,
-            converted_from_lead=lead,
+        return sales_pipeline.convert_lead_to_customer(
+            lead,
+            user=self.context['request'].user,
+            history_notes='Automatically moved to Closed Won after conversion to customer',
+            customer_type=self.validated_data['customer_type'],
+            assigned_to_id=self.validated_data.get('assigned_to_id')
         )
-        
-        # Move lead to "Closed Won" stage in pipeline
-        from crmApp.models import PipelineStage, LeadStageHistory
-        try:
-            closed_won_stage = PipelineStage.objects.filter(
-                pipeline__organization=lead.organization,
-                is_closed_won=True,
-                is_active=True
-            ).first()
-            
-            if closed_won_stage:
-                previous_stage = lead.stage
-                lead.stage = closed_won_stage
-                
-                # Create stage history entry
-                changed_by = self.context['request'].user.employee_profiles.filter(
-                    organization=lead.organization
-                ).first()
-                
-                LeadStageHistory.objects.create(
-                    lead=lead,
-                    organization=lead.organization,
-                    stage=closed_won_stage,
-                    previous_stage=previous_stage,
-                    changed_by=changed_by,
-                    notes='Automatically moved to Closed Won after conversion to customer'
-                )
-        except Exception as e:
-            # Log but don't fail the conversion if stage update fails
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(f"Failed to update lead stage to Closed Won: {str(e)}")
-        
-        # Update lead
-        lead.is_converted = True
-        lead.converted_by = self.context['request'].user.employee_profiles.filter(
-            organization=lead.organization
-        ).first()
-        lead.save()
-        
-        return customer

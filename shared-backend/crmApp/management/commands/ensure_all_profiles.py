@@ -10,7 +10,6 @@ This command will:
 """
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from django.db import transaction
 from django.utils.text import slugify
 
 from crmApp.models import User, UserProfile, Organization, UserOrganization, Vendor

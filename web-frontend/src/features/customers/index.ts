@@ -7,6 +7,9 @@
 
 // Components
 export * from './components';
+// These names exist in several of the modules below: these are the ones meant
+export { CustomerStats } from './components';
+export type { Customer } from './components';
 
 // Hooks
 export * from './hooks';

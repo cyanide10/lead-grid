@@ -17,7 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.Lead
 import too.good.crm.data.model.ActivityListItem
 import too.good.crm.data.model.CreateActivityRequest
@@ -69,42 +69,29 @@ fun LeadDetailScreen(
         error = null
         val leadIdInt = leadId.toIntOrNull()
         if (leadIdInt != null) {
-            when (val result = repository.getLead(leadIdInt)) {
-                is NetworkResult.Success -> {
-                    lead = result.data
-                    isLoading = false
-                }
-                is NetworkResult.Error -> {
-                    error = result.message
-                    isLoading = false
-                }
-                is NetworkResult.Exception -> {
-                    error = result.exception.message ?: "Unknown error occurred"
-                    isLoading = false
-                }
-            }
+            repository.getLead(leadIdInt).fold(
+                onSuccess = { lead = it },
+                onFailure = { error = it }
+            )
         } else {
             error = "Invalid lead ID"
-            isLoading = false
         }
+        isLoading = false
     }
     
-    // Load activities
-    LaunchedEffect(leadId) {
+    suspend fun loadActivities(onFailure: (String) -> Unit) {
+        val leadIdInt = leadId.toIntOrNull() ?: return
         isActivitiesLoading = true
-        val leadIdInt = leadId.toIntOrNull()
-        if (leadIdInt != null) {
-            when (val result = activityRepository.getLeadActivities(leadIdInt)) {
-                is NetworkResult.Success -> {
-                    activities = result.data.results
-                    isActivitiesLoading = false
-                }
-                else -> {
-                    isActivitiesLoading = false
-                }
-            }
-        }
+        val result = activityRepository.getLeadActivities(leadIdInt)
+        isActivitiesLoading = false
+        result.fold(onSuccess = { activities = it.results }, onFailure = onFailure)
     }
+    
+    LaunchedEffect(leadId) {
+        loadActivities(onFailure = {})
+    }
+    
+    fun showToast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     
     // Delete confirmation dialog
     if (showDeleteDialog && lead != null) {
@@ -121,24 +108,13 @@ fun LeadDetailScreen(
                             isDeleting = true
                             val leadIdInt = leadId.toIntOrNull()
                             if (leadIdInt != null) {
-                                when (repository.deleteLead(leadIdInt)) {
-                                    is NetworkResult.Success -> {
-                                        Toast.makeText(
-                                            context,
-                                            "Lead deleted successfully",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                repository.deleteLead(leadIdInt).fold(
+                                    onSuccess = {
+                                        showToast("Lead deleted successfully")
                                         onBack()
-                                    }
-                                    is NetworkResult.Error -> {
-                                        Toast.makeText(
-                                            context,
-                                            "Failed to delete lead",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                    else -> {}
-                                }
+                                    },
+                                    onFailure = { showToast(it) }
+                                )
                             }
                             isDeleting = false
                             showDeleteDialog = false
@@ -186,24 +162,13 @@ fun LeadDetailScreen(
                             isConverting = true
                             val leadIdInt = leadId.toIntOrNull()
                             if (leadIdInt != null) {
-                                when (repository.convertLead(leadIdInt)) {
-                                    is NetworkResult.Success -> {
-                                        Toast.makeText(
-                                            context,
-                                            "Lead converted successfully",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                repository.convertLead(leadIdInt).fold(
+                                    onSuccess = {
+                                        showToast("Lead converted successfully")
                                         onBack()
-                                    }
-                                    is NetworkResult.Error -> {
-                                        Toast.makeText(
-                                            context,
-                                            "Failed to convert lead",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                    else -> {}
-                                }
+                                    },
+                                    onFailure = { showToast(it) }
+                                )
                             }
                             isConverting = false
                             showConvertDialog = false
@@ -570,20 +535,7 @@ fun LeadDetailScreen(
                                 onActivityClick = { /* TODO: Activity detail */ },
                                 onRefresh = { 
                                     coroutineScope.launch {
-                                        isActivitiesLoading = true
-                                        val leadIdInt = leadId.toIntOrNull()
-                                        if (leadIdInt != null) {
-                                            when (val result = activityRepository.getLeadActivities(leadIdInt)) {
-                                                is NetworkResult.Success -> {
-                                                    activities = result.data.results
-                                                    isActivitiesLoading = false
-                                                }
-                                                else -> {
-                                                    isActivitiesLoading = false
-                                                    Toast.makeText(context, "Failed to load activities", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
+                                        loadActivities(onFailure = { showToast(it) })
                                     }
                                 }
                             )
@@ -648,31 +600,16 @@ fun LeadDetailScreen(
             onSave = { activityRequest ->
                 coroutineScope.launch {
                     isCreatingActivity = true
-                    when (activityRepository.createActivity(activityRequest)) {
-                        is NetworkResult.Success -> {
+                    val result = activityRepository.createActivity(activityRequest)
+                    isCreatingActivity = false
+                    result.fold(
+                        onSuccess = {
                             showActivityDialog = false
-                            isCreatingActivity = false
-                            // Refresh activities
-                            isActivitiesLoading = true
-                            val leadIdInt = leadId.toIntOrNull()
-                            if (leadIdInt != null) {
-                                when (val result = activityRepository.getLeadActivities(leadIdInt)) {
-                                    is NetworkResult.Success -> {
-                                        activities = result.data.results
-                                        isActivitiesLoading = false
-                                    }
-                                    else -> {
-                                        isActivitiesLoading = false
-                                    }
-                                }
-                            }
-                            Toast.makeText(context, "Activity logged successfully", Toast.LENGTH_SHORT).show()
-                        }
-                        else -> {
-                            isCreatingActivity = false
-                            Toast.makeText(context, "Failed to log activity", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                            loadActivities(onFailure = {})
+                            showToast("Activity logged successfully")
+                        },
+                        onFailure = { showToast(it) }
+                    )
                 }
             },
             isLoading = isCreatingActivity

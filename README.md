@@ -9,7 +9,7 @@ A multi-tenant CRM for managing customers, leads, deals, staff and support issue
 | [`app-frontend/`](app-frontend/README.md) | Android app |
 | [`docs/`](docs/README.md) | Documentation |
 
-> **Status:** due for a rework. Several features don't work yet, and installing the backend needs a workaround. See [Known issues](docs/known-issues.md).
+> **Status:** due for a rework. Several features aren't finished, and some secrets must be replaced before it goes online. See [Known issues](docs/known-issues.md).
 
 ## Features
 

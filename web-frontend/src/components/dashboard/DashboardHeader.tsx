@@ -6,7 +6,6 @@ const DashboardHeader = () => {
   const navigate = useNavigate();
 
   const handleSignOut = () => {
-    console.log('Signing out...');
     navigate('/login');
   };
 

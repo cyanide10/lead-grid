@@ -38,14 +38,6 @@ object PermissionManager {
         isEmployee = profileType == "employee"
         isCustomer = profileType == "customer"
         organizationId = profile?.organizationId
-        
-        Log.d(TAG, "Permission Manager initialized:")
-        Log.d(TAG, "  - Profile Type: $profileType")
-        Log.d(TAG, "  - Organization ID: $organizationId")
-        Log.d(TAG, "  - Is Vendor: $isVendor")
-        Log.d(TAG, "  - Is Employee: $isEmployee")
-        Log.d(TAG, "  - Permissions Count: ${cachedPermissions.size}")
-        Log.d(TAG, "  - Permissions: ${cachedPermissions.joinToString(", ")}")
     }
     
     /**
@@ -58,7 +50,6 @@ object PermissionManager {
         isEmployee = false
         isCustomer = false
         organizationId = null
-        Log.d(TAG, "Permission Manager cleared")
     }
     
     /**

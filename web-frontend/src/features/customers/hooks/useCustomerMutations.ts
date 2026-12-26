@@ -1,170 +1,75 @@
 /**
- * React Query mutations for customer operations
- * Demonstrates best practices for state management with TanStack Query
+ * Mutations for customers. They tell the user how it went and reload the customers.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNotifyingMutation } from '@/hooks/useNotifyingMutation';
 import { customerService } from '../services/customer.service';
-import { toaster } from '@/components/ui/toaster';
 import type { Customer } from '@/types';
 
-/**
- * Hook for creating a customer
- */
-export const useCreateCustomer = () => {
-  const queryClient = useQueryClient();
+const CUSTOMER_QUERIES = [['customers'], ['customer'], ['customer-stats']];
 
-  return useMutation({
+const nameOf = (customer: Customer) => customer.full_name || customer.email;
+
+export const useCreateCustomer = () =>
+  useNotifyingMutation({
     mutationFn: (data: Partial<Customer>) => customerService.createCustomer(data),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Customer created successfully',
-        description: `Customer "${data.full_name || data.email}" has been created.`,
-        type: 'success',
-      });
-      
-      // Invalidate and refetch customer queries
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-    },
-    onError: (error: any) => {
-      console.error('Error creating customer:', error);
-      
-      // Handle validation errors from backend
-      const errorMessage = error.response?.data?.email?.[0] 
-        || error.response?.data?.phone?.[0]
-        || error.response?.data?.company_name?.[0]
-        || error.response?.data?.non_field_errors?.[0]
-        || 'Failed to create customer. Please try again.';
-      
-      toaster.create({
-        title: 'Failed to create customer',
-        description: errorMessage,
-        type: 'error',
-      });
-    },
+    success: (customer) => ({
+      title: 'Customer created successfully',
+      description: `Customer "${nameOf(customer)}" has been created.`,
+    }),
+    failure: { title: 'Failed to create customer', description: 'Failed to create customer. Please try again.' },
+    invalidates: CUSTOMER_QUERIES,
   });
-};
 
-/**
- * Hook for updating a customer
- */
-export const useUpdateCustomer = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: Partial<Customer> }) => 
-      customerService.updateCustomer(id, data),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Customer updated successfully',
-        description: `Customer "${data.full_name || data.email}" has been updated.`,
-        type: 'success',
-      });
-      
-      // Invalidate customer queries
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['customer', data.id] });
-    },
-    onError: (error: any) => {
-      console.error('Error updating customer:', error);
-      
-      const errorMessage = error.response?.data?.email?.[0] 
-        || error.response?.data?.phone?.[0]
-        || error.response?.data?.non_field_errors?.[0]
-        || 'Failed to update customer. Please try again.';
-      
-      toaster.create({
-        title: 'Failed to update customer',
-        description: errorMessage,
-        type: 'error',
-      });
-    },
+export const useUpdateCustomer = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, data }: { id: number; data: Partial<Customer> }) => customerService.updateCustomer(id, data),
+    success: (customer) => ({
+      title: 'Customer updated successfully',
+      description: `Customer "${nameOf(customer)}" has been updated.`,
+    }),
+    failure: { title: 'Failed to update customer', description: 'Failed to update customer. Please try again.' },
+    invalidates: CUSTOMER_QUERIES,
   });
-};
 
-/**
- * Hook for deleting a customer
- */
-export const useDeleteCustomer = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
+export const useDeleteCustomer = () =>
+  useNotifyingMutation({
     mutationFn: (id: number) => customerService.deleteCustomer(id),
-    onSuccess: (_, id) => {
-      toaster.create({
-        title: 'Customer deleted successfully',
-        description: 'Customer has been deleted.',
-        type: 'success',
-      });
-      
-      // Invalidate customer queries
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['customer', id] });
-    },
-    onError: (error: any) => {
-      console.error('Error deleting customer:', error);
-      toaster.create({
-        title: 'Failed to delete customer',
-        description: 'Please try again.',
-        type: 'error',
-      });
-    },
+    success: { title: 'Customer deleted successfully', description: 'Customer has been deleted.' },
+    failure: { title: 'Failed to delete customer', description: 'Please try again.' },
+    invalidates: CUSTOMER_QUERIES,
+    removes: (id) => [['customer', id]],
   });
-};
 
-/**
- * Hook for activating a customer
- */
-export const useActivateCustomer = () => {
-  const queryClient = useQueryClient();
+export const useDeleteCustomers = () =>
+  useNotifyingMutation({
+    mutationFn: (ids: number[]) => Promise.all(ids.map((id) => customerService.deleteCustomer(id))),
+    success: (_, ids) => ({
+      title: 'Customers deleted',
+      description: `${ids.length} customer(s) deleted successfully.`,
+    }),
+    failure: { title: 'Error deleting customers', description: 'Some customers could not be deleted.' },
+    invalidates: CUSTOMER_QUERIES,
+    invalidatesOnFailure: true,
+  });
 
-  return useMutation({
+export const useActivateCustomer = () =>
+  useNotifyingMutation({
     mutationFn: (id: number) => customerService.activate(id),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Customer activated',
-        description: `Customer "${data.full_name || data.email}" is now active.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['customer', data.id] });
-    },
-    onError: (error: any) => {
-      console.error('Error activating customer:', error);
-      toaster.create({
-        title: 'Failed to activate customer',
-        description: 'Please try again.',
-        type: 'error',
-      });
-    },
+    success: ({ customer }) => ({
+      title: 'Customer activated',
+      description: `Customer "${nameOf(customer)}" is now active.`,
+    }),
+    failure: { title: 'Failed to activate customer', description: 'Please try again.' },
+    invalidates: CUSTOMER_QUERIES,
   });
-};
 
-/**
- * Hook for deactivating a customer
- */
-export const useDeactivateCustomer = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
+export const useDeactivateCustomer = () =>
+  useNotifyingMutation({
     mutationFn: (id: number) => customerService.deactivate(id),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Customer deactivated',
-        description: `Customer "${data.full_name || data.email}" is now inactive.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['customer', data.id] });
-    },
-    onError: (error: any) => {
-      console.error('Error deactivating customer:', error);
-      toaster.create({
-        title: 'Failed to deactivate customer',
-        description: 'Please try again.',
-        type: 'error',
-      });
-    },
+    success: ({ customer }) => ({
+      title: 'Customer deactivated',
+      description: `Customer "${nameOf(customer)}" is now inactive.`,
+    }),
+    failure: { title: 'Failed to deactivate customer', description: 'Please try again.' },
+    invalidates: CUSTOMER_QUERIES,
   });
-};

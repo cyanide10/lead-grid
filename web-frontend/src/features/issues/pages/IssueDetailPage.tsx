@@ -15,8 +15,7 @@ import {
 } from '@chakra-ui/react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { Card, StandardButton, ConfirmDialog, ErrorState } from '@/components/common';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { issueService } from '../services/issue.service';
+import { useAddIssueComment, useIssue, useIssueComments, useIssueMutations } from '@/features/issues/hooks/useIssues';
 import {
   FiArrowLeft,
   FiCheckCircle,
@@ -32,13 +31,12 @@ import {
   FiFileText,
   FiSend,
 } from 'react-icons/fi';
-import { toaster } from '@/components/ui/toaster';
-import type { Issue, IssueStatus, IssuePriority, IssueCategory, IssueComment } from '@/types';
+import type { IssueStatus, IssuePriority, IssueCategory } from '@/types';
 
 const IssueDetailPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const issueId = Number(id);
   
   // Check if URL contains /edit to determine initial edit mode
   const isEditRoute = window.location.pathname.endsWith('/edit');
@@ -56,21 +54,12 @@ const IssueDetailPage = () => {
   const [editPriority, setEditPriority] = useState<IssuePriority>('medium');
   const [editCategory, setEditCategory] = useState<IssueCategory>('general');
 
-  // Fetch issue
-  const { data: issue, isLoading, error } = useQuery<Issue>({
-    queryKey: ['issue', id],
-    queryFn: () => issueService.getById(Number(id)),
-    enabled: !!id,
-  });
-
-  // Fetch comments
-  const { data: commentsData, isLoading: isLoadingComments } = useQuery<{ comments: IssueComment[]; count: number }>({
-    queryKey: ['issueComments', id],
-    queryFn: () => issueService.getComments(Number(id)),
-    enabled: !!id,
-  });
-
+  const { data: issue, isLoading, error } = useIssue(issueId);
+  const { data: commentsData, isLoading: isLoadingComments } = useIssueComments(issueId);
   const comments = commentsData?.comments || [];
+
+  const { updateIssue, deleteIssue, resolveIssue } = useIssueMutations();
+  const addComment = useAddIssueComment(issueId);
 
   // Initialize edit form when issue loads
   useEffect(() => {
@@ -83,124 +72,41 @@ const IssueDetailPage = () => {
     }
   }, [issue]);
 
-  // Update mutation
-  const updateMutation = useMutation({
-    mutationFn: (data: Partial<Issue>) => issueService.update(Number(id), data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['issue', id] });
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      toaster.create({
-        title: 'Issue Updated',
-        description: 'Issue has been successfully updated',
-        type: 'success',
-        duration: 3000,
-      });
-      setIsEditing(false);
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Update Failed',
-        description: error.response?.data?.details || 'Failed to update issue',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
-
-  // Resolve mutation
-  const resolveMutation = useMutation({
-    mutationFn: ({ issueId, notes }: { issueId: number; notes: string }) =>
-      issueService.resolve(issueId, notes),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['issue', id] });
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      toaster.create({
-        title: 'Issue Resolved',
-        description: 'Issue has been marked as resolved',
-        type: 'success',
-        duration: 3000,
-      });
-      setIsResolveDialogOpen(false);
-      setResolutionNotes('');
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Failed to Resolve',
-        description: error.response?.data?.details || 'Failed to resolve issue',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
-
-  // Delete mutation
-  const deleteMutation = useMutation({
-    mutationFn: () => issueService.delete(Number(id)),
-    onSuccess: () => {
-      toaster.create({
-        title: 'Issue Deleted',
-        description: 'Issue has been successfully deleted',
-        type: 'success',
-        duration: 3000,
-      });
-      navigate('/issues');
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Delete Failed',
-        description: error.response?.data?.details || 'Failed to delete issue',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
-
   const handleSave = () => {
-    updateMutation.mutate({
-      title: editTitle,
-      description: editDescription,
-      status: editStatus,
-      priority: editPriority,
-      category: editCategory,
-    });
+    updateIssue.mutate(
+      {
+        id: issueId,
+        data: {
+          title: editTitle,
+          description: editDescription,
+          status: editStatus,
+          priority: editPriority,
+          category: editCategory,
+        },
+      },
+      { onSuccess: () => setIsEditing(false) }
+    );
   };
 
   const handleResolve = () => {
-    resolveMutation.mutate({ issueId: Number(id), notes: resolutionNotes });
+    resolveIssue.mutate(
+      { issueId, resolutionNotes },
+      {
+        onSuccess: () => {
+          setIsResolveDialogOpen(false);
+          setResolutionNotes('');
+        },
+      }
+    );
   };
 
   const handleDelete = () => {
-    deleteMutation.mutate();
+    deleteIssue.mutate(issueId, { onSuccess: () => navigate('/issues') });
   };
-
-  // Add comment mutation
-  const addCommentMutation = useMutation({
-    mutationFn: (content: string) => issueService.addComment(Number(id), content),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['issueComments', id] });
-      setNewComment('');
-      toaster.create({
-        title: 'Comment Added',
-        description: data.synced_to_linear 
-          ? 'Your comment has been added and synced to Linear' 
-          : 'Your comment has been added to this issue',
-        type: 'success',
-        duration: 3000,
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Failed to Add Comment',
-        description: error.response?.data?.details || 'An error occurred',
-        type: 'error',
-        duration: 4000,
-      });
-    },
-  });
 
   const handleAddComment = () => {
     if (!newComment.trim()) return;
-    addCommentMutation.mutate(newComment);
+    addComment.mutate(newComment, { onSuccess: () => setNewComment('') });
   };
 
   const getPriorityColor = (priority: string) => {
@@ -315,7 +221,7 @@ const IssueDetailPage = () => {
                 <StandardButton
                   variant="primary"
                   onClick={handleSave}
-                  loading={updateMutation.isPending}
+                  loading={updateIssue.isPending}
                   leftIcon={<FiSave />}
                 >
                   Save Changes
@@ -517,7 +423,7 @@ const IssueDetailPage = () => {
                     <StandardButton
                       variant="primary"
                       onClick={handleAddComment}
-                      loading={addCommentMutation.isPending}
+                      loading={addComment.isPending}
                       disabled={!newComment.trim()}
                       leftIcon={<FiSend />}
                       size="sm"
@@ -758,7 +664,7 @@ const IssueDetailPage = () => {
                   <StandardButton
                     variant="primary"
                     onClick={handleResolve}
-                    loading={resolveMutation.isPending}
+                    loading={resolveIssue.isPending}
                   >
                     Resolve
                   </StandardButton>
@@ -778,7 +684,7 @@ const IssueDetailPage = () => {
           confirmText="Delete"
           cancelText="Cancel"
           colorScheme="red"
-          isLoading={deleteMutation.isPending}
+          isLoading={deleteIssue.isPending}
         />
       </VStack>
     </DashboardLayout>

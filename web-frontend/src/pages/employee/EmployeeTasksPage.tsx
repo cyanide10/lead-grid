@@ -21,7 +21,7 @@ const EmployeeTasksPage = () => {
   const { canAccess } = usePermissions();
 
   // Mock tasks - in real app, fetch from API
-  const tasks: Task[] = [
+  const tasks = ([
     {
       id: '1',
       title: 'Follow up with Acme Corp',
@@ -52,7 +52,7 @@ const EmployeeTasksPage = () => {
       dueDate: '2024-01-16',
       assignedBy: 'Mike Admin',
     },
-  ].filter(task => {
+  ] as Task[]).filter(task => {
     // Filter tasks based on permissions
     const resourceMap: Record<string, string> = {
       'deal': 'deals',

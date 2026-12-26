@@ -1,19 +1,15 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Heading, Text, VStack, Spinner } from '@chakra-ui/react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { IssueStats, IssueFilters, IssuesTable, ClientRaiseIssueModal } from '@/components/client-issues';
 import { ErrorState } from '@/components/common';
 import type { Issue as ComponentIssue } from '@/components/client-issues';
-import { useIssues, useIssueStats } from '@/features/issues/hooks/useIssues';
-import { issueService } from '@/features/issues/services/issue.service';
+import { useIssueMutations, useIssues, useIssueStats } from '@/features/issues/hooks/useIssues';
 import type { Issue as BackendIssue, IssuePriority, ClientRaiseIssueData } from '@/types';
-import { toaster } from '@/components/ui/toaster';
 
 const ClientIssuesPage = () => {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [isRaiseModalOpen, setIsRaiseModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -39,7 +35,7 @@ const ClientIssuesPage = () => {
       description: issue.description,
       vendor: issue.vendor_name || `Vendor #${issue.vendor}`,
       orderNumber: issue.order_number,
-      priority: issue.priority === 'critical' ? 'urgent' : issue.priority as 'low' | 'medium' | 'high' | 'urgent',
+      priority: issue.priority,
       status: issue.status,
       category: issue.category,
       createdAt: issue.created_at,
@@ -50,59 +46,7 @@ const ClientIssuesPage = () => {
   // Fetch stats from backend
   const { data: statsData } = useIssueStats();
 
-  // Raise issue mutation
-  const raiseIssueMutation = useMutation({
-    mutationFn: (data: ClientRaiseIssueData) => {
-      console.log('🚀 [ClientIssuesPage] Calling issueService.clientRaise with:', data);
-      return issueService.clientRaise(data);
-    },
-    onSuccess: (response) => {
-      console.log('✅ [ClientIssuesPage] Issue raised successfully:', response);
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      queryClient.invalidateQueries({ queryKey: ['issueStats'] });
-      toaster.create({
-        title: 'Issue Raised',
-        description: 'Your issue has been successfully submitted to the organization.',
-        type: 'success',
-        duration: 5000,
-      });
-      setIsRaiseModalOpen(false);
-    },
-    onError: (error: any) => {
-      console.error('❌ [ClientIssuesPage] Failed to raise issue:', error);
-      console.error('Error response:', error.response?.data);
-      console.error('Error status:', error.response?.status);
-      toaster.create({
-        title: 'Error',
-        description: error.response?.data?.details || error.response?.data?.error || error.message || 'Failed to raise issue. Please try again.',
-        type: 'error',
-        duration: 5000,
-      });
-    },
-  });
-
-  // Delete mutation
-  const deleteIssueMutation = useMutation({
-    mutationFn: (id: number) => issueService.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      queryClient.invalidateQueries({ queryKey: ['issueStats'] });
-      toaster.create({
-        title: 'Issue Deleted',
-        description: 'Issue has been successfully deleted.',
-        type: 'success',
-        duration: 3000,
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.response?.data?.error || 'Failed to delete issue.',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
+  const { raiseIssueAsCustomer, deleteIssue } = useIssueMutations();
 
   // Calculate stats from backend data or use default
   const stats = useMemo(() => {
@@ -128,11 +72,11 @@ const ClientIssuesPage = () => {
   };
 
   const handleDelete = (issueId: string) => {
-    deleteIssueMutation.mutate(Number(issueId));
+    deleteIssue.mutate(Number(issueId));
   };
 
   const handleRaiseIssue = (data: ClientRaiseIssueData) => {
-    raiseIssueMutation.mutate(data);
+    raiseIssueAsCustomer.mutate(data, { onSuccess: () => setIsRaiseModalOpen(false) });
   };
 
   // Error state
@@ -211,7 +155,7 @@ const ClientIssuesPage = () => {
               isOpen={isRaiseModalOpen}
               onClose={() => setIsRaiseModalOpen(false)}
               onSubmit={handleRaiseIssue}
-              isLoading={raiseIssueMutation.isPending}
+              isLoading={raiseIssueAsCustomer.isPending}
             />
           </>
         )}

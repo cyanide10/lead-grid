@@ -6,10 +6,8 @@ Automates the process of setting up Telegram webhook for the CRM bot
 import os
 import sys
 import requests
-from dotenv import load_dotenv
 
-# Load environment variables
-load_dotenv()
+from crmAdmin.settings import TG_WEBHOOK_SECRET  # Also loads .env
 
 def get_env_var(var_name, required=True):
     """Get environment variable with error handling."""
@@ -20,6 +18,8 @@ def get_env_var(var_name, required=True):
         sys.exit(1)
     return value
 
+# The text of the errors below has the address, and that has the bot's token
+
 def get_webhook_info(bot_token):
     """Get current webhook information."""
     url = f"https://api.telegram.org/bot{bot_token}/getWebhookInfo"
@@ -28,23 +28,20 @@ def get_webhook_info(bot_token):
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
-        print(f"❌ Error getting webhook info: {str(e)}")
+        print(f"❌ Error getting webhook info: {type(e).__name__}")
         return None
 
-def set_webhook(bot_token, webhook_url, secret_token=None):
-    """Set Telegram webhook URL."""
+def set_webhook(bot_token, webhook_url, secret_token):
+    """Set Telegram webhook URL, and the secret that the backend checks."""
     url = f"https://api.telegram.org/bot{bot_token}/setWebhook"
-    data = {"url": webhook_url}
-    
-    if secret_token:
-        data["secret_token"] = secret_token
+    data = {"url": webhook_url, "secret_token": secret_token}
     
     try:
         response = requests.post(url, json=data, timeout=10)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
-        print(f"❌ Error setting webhook: {str(e)}")
+        print(f"❌ Error setting webhook: {type(e).__name__}")
         return None
 
 def delete_webhook(bot_token):
@@ -55,7 +52,7 @@ def delete_webhook(bot_token):
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
-        print(f"❌ Error deleting webhook: {str(e)}")
+        print(f"❌ Error deleting webhook: {type(e).__name__}")
         return None
 
 def get_bot_info(bot_token):
@@ -66,7 +63,7 @@ def get_bot_info(bot_token):
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as e:
-        print(f"❌ Error getting bot info: {str(e)}")
+        print(f"❌ Error getting bot info: {type(e).__name__}")
         return None
 
 def main():
@@ -78,16 +75,13 @@ def main():
     # Get configuration
     bot_token = get_env_var('TG_BOT_TOKEN')
     backend_url = get_env_var('BACKEND_URL', required=False) or 'http://localhost:8000'
-    webhook_secret = get_env_var('TG_WEBHOOK_SECRET', required=False)
     
     # Construct webhook URL
     webhook_url = f"{backend_url.rstrip('/')}/api/telegram/webhook/"
     
     print("📋 Configuration:")
-    print(f"   Bot Token: {bot_token[:10]}...{bot_token[-10:]}")
     print(f"   Backend URL: {backend_url}")
     print(f"   Webhook URL: {webhook_url}")
-    print(f"   Secret Token: {'✓ Set' if webhook_secret else '✗ Not set'}")
     print()
     
     # Get bot info
@@ -136,7 +130,7 @@ def main():
     
     # Set webhook
     print(f"🔧 Setting webhook to: {webhook_url}")
-    result = set_webhook(bot_token, webhook_url, webhook_secret)
+    result = set_webhook(bot_token, webhook_url, TG_WEBHOOK_SECRET)
     
     if result and result.get('ok'):
         print("✅ Webhook set successfully!")

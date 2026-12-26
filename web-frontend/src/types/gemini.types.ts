@@ -10,11 +10,13 @@ export interface GeminiMessage {
   isStreaming?: boolean;
 }
 
-export interface GeminiConversation {
-  id: string;
-  messages: GeminiMessage[];
-  createdAt: Date;
-  updatedAt: Date;
+/** A conversation as the server keeps it. */
+export interface GeminiSavedConversation {
+  conversation_id: string;
+  title: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string; timestamp: string }>;
+  last_message_at: string;
+  created_at: string;
 }
 
 export interface GeminiChatRequest {

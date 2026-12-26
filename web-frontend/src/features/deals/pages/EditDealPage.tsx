@@ -97,7 +97,7 @@ export const EditDealPage = () => {
         title: 'Deal updated successfully',
         type: 'success',
       });
-      navigate('/deals');
+      navigate('/sales');
     } catch (err) {
       toaster.create({
         title: 'Failed to update deal',
@@ -110,7 +110,7 @@ export const EditDealPage = () => {
   };
 
   const handleCancel = () => {
-    navigate('/deals');
+    navigate('/sales');
   };
 
   const isFormValid = formData.title && formData.customer && formData.value > 0;
@@ -138,7 +138,7 @@ export const EditDealPage = () => {
           <Text color="gray.500" mb={4}>
             The deal you're looking for doesn't exist or has been deleted.
           </Text>
-          <StandardButton variant="primary" onClick={() => navigate('/deals')} leftIcon={<FiArrowLeft />}>
+          <StandardButton variant="primary" onClick={() => navigate('/sales')} leftIcon={<FiArrowLeft />}>
             Back to Deals
           </StandardButton>
         </Box>
@@ -154,7 +154,7 @@ export const EditDealPage = () => {
           <StandardButton
             size="sm"
             variant="ghost"
-            onClick={() => navigate('/deals')}
+            onClick={() => navigate('/sales')}
             mb={3}
             ml={-2}
             leftIcon={<FiArrowLeft />}
@@ -340,7 +340,7 @@ export const EditDealPage = () => {
             variant="primary"
             onClick={handleSubmit}
             disabled={!isFormValid || isSaving}
-            isLoading={isSaving}
+            loading={isSaving}
             size="lg"
             leftIcon={<FiSave />}
           >

@@ -195,7 +195,6 @@ private fun PipelineStageColumn(
                         stageColor = stage.color,
                         nextStage = nextStage,
                         onMoveToNextStage = { nextStageKey ->
-                            android.util.Log.d("PipelineStageColumn", "onMoveToNextStage called for lead ${lead.id} to stage $nextStageKey")
                             onMoveLeadToNextStage(lead, nextStageKey)
                         }
                     )
@@ -333,7 +332,7 @@ private fun DealCard(
                 }
                 
                 deal.probability?.let { probability ->
-                    if (deal.stage != "closed-won" && deal.stage != "closed-lost") {
+                    if (!deal.isWon && !deal.isLost) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = when {
@@ -510,7 +509,6 @@ private fun LeadCard(
                     nextStage?.let { next ->
                         IconButton(
                             onClick = { 
-                                android.util.Log.d("LeadCard", "Arrow clicked for lead ${lead.id}, moving to stage ${next.key}")
                                 onMoveToNextStage(next.key)
                             },
                             modifier = Modifier.size(28.dp)

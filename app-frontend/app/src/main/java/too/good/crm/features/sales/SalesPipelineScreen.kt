@@ -42,7 +42,6 @@ import too.good.crm.data.ActiveMode
 import too.good.crm.data.UserSession
 import too.good.crm.data.model.*
 import too.good.crm.data.repository.AuthRepository
-import too.good.crm.data.repository.CustomerRepository
 import too.good.crm.features.profile.ProfileViewModel
 import too.good.crm.ui.components.AppScaffoldWithDrawer
 import too.good.crm.ui.theme.DesignTokens
@@ -78,7 +77,6 @@ fun SalesPipelineScreen(
     val scope = rememberCoroutineScope()
     var activeMode by remember { mutableStateOf(UserSession.activeMode) }
     val pullToRefreshState = rememberPullToRefreshState()
-    val customerRepository = remember { CustomerRepository.getInstance(context) }
     
     // Search and filter state
     var searchQuery by remember { mutableStateOf("") }
@@ -122,23 +120,10 @@ fun SalesPipelineScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         onModeChanged = { newMode ->
             activeMode = newMode
@@ -313,24 +298,9 @@ fun SalesPipelineScreen(
                             onNavigate("leads/${lead.id}")
                         },
                         onMoveLeadToNextStage = { lead, nextStageKey ->
-                            android.util.Log.d("SalesPipelineScreen", "onMoveLeadToNextStage: lead ${lead.id}, nextStageKey $nextStageKey")
-                            // Find the next stage from the stages list
-                            val nextStage = uiState.stages.find { it.key == nextStageKey }
-                            android.util.Log.d("SalesPipelineScreen", "Found nextStage: $nextStage, id: ${nextStage?.id}, key: ${nextStage?.key}, label: ${nextStage?.label}")
-                            
-                            // Always call the API - backend can find stage by key and name even without ID
-                            nextStage?.let { stage ->
-                                android.util.Log.d("SalesPipelineScreen", "Calling viewModel.moveLeadToStage(leadId=${lead.id}, stageId=${stage.id}, stageKey=${stage.key}, stageName=${stage.label})")
-                                viewModel.moveLeadToStage(
-                                    leadId = lead.id,
-                                    stageId = stage.id,
-                                    stageKey = stage.key,
-                                    stageName = stage.label,
-                                    onSuccess = { 
-                                        android.util.Log.d("SalesPipelineScreen", "Lead moved successfully")
-                                    }
-                                )
-                            } ?: android.util.Log.e("SalesPipelineScreen", "nextStage not found for key: $nextStageKey")
+                            uiState.stages.find { it.key == nextStageKey }?.let { stage ->
+                                viewModel.moveLeadToStage(lead.id, stage)
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()

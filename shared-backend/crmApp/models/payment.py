@@ -2,14 +2,17 @@
 Payment management models for tracking financial transactions.
 """
 from django.db import models
-from .base import TimestampedModel, CodeMixin
+from django.utils import timezone
+from .base import CodeMixin, NumberedModel
 
 
-class Payment(TimestampedModel, CodeMixin):
+class Payment(NumberedModel, CodeMixin):
     """
     Payment model for managing payments, invoices, and financial transactions.
     Can be linked to orders, vendors, and customers.
     """
+    number_field = 'payment_number'
+    number_prefix = 'PAY'
     
     STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -139,27 +142,8 @@ class Payment(TimestampedModel, CodeMixin):
         return f"{self.payment_number}: {self.amount} {self.currency}"
     
     def save(self, *args, **kwargs):
-        """Generate payment number if not provided."""
-        if not self.payment_number:
-            # Generate payment number: PAY-YYYY-NNNN
-            from django.utils import timezone
-            year = timezone.now().year
-            last_payment = Payment.objects.filter(
-                organization=self.organization,
-                payment_number__startswith=f'PAY-{year}'
-            ).order_by('-payment_number').first()
-            
-            if last_payment:
-                last_num = int(last_payment.payment_number.split('-')[-1])
-                new_num = last_num + 1
-            else:
-                new_num = 1
-            
-            self.payment_number = f'PAY-{year}-{new_num:04d}'
-        
-        # Auto-set processed_at when status changes to completed
+        """Auto-set processed_at when status changes to completed."""
         if self.status == 'completed' and not self.processed_at:
-            from django.utils import timezone
             self.processed_at = timezone.now()
         
         super().save(*args, **kwargs)

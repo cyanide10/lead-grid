@@ -8,7 +8,6 @@ import { RequirePermission } from '@/components/guards/RequirePermission';
 import { useIssues, useIssueStats, useIssueMutations } from '../hooks/useIssues';
 import { usePermissions } from '@/contexts/PermissionContext';
 import type { Issue, IssuePriority, IssueStatus, IssueCategory } from '@/types';
-import { toaster } from '@/components/ui/toaster';
 
 const IssuesPage = () => {
   const navigate = useNavigate();
@@ -77,35 +76,8 @@ const IssuesPage = () => {
     navigate(`/issues/${issue.id}/edit`);
   };
 
-  const handleUpdateStatus = async (issueId: number, newStatus: IssueStatus) => {
-    try {
-      const response = await updateIssue.mutateAsync({
-        id: issueId,
-        data: { status: newStatus },
-      });
-      
-      const message = response.linear_synced 
-        ? `Issue status changed to ${newStatus} and synced to Linear`
-        : `Issue status changed to ${newStatus}`;
-      
-      toaster.create({
-        title: 'Status Updated',
-        description: message,
-        type: 'success',
-        duration: 3000,
-      });
-      
-      // Refresh data to show updated status
-      refetch();
-    } catch (error: any) {
-      const errorMessage = error.response?.data?.details || error.message || 'Failed to update issue status';
-      toaster.create({
-        title: 'Update Failed',
-        description: errorMessage,
-        type: 'error',
-        duration: 5000,
-      });
-    }
+  const handleUpdateStatus = (issueId: number, status: IssueStatus) => {
+    updateIssue.mutate({ id: issueId, data: { status } });
   };
 
   const handleResolve = (issue: Issue) => {
@@ -131,28 +103,14 @@ const IssuesPage = () => {
     }
   };
 
-  const confirmDelete = async () => {
+  const confirmDelete = () => {
     if (!issueToDelete) return;
-
-    try {
-      await deleteIssue.mutateAsync(issueToDelete.id);
-      setIsDeleteDialogOpen(false);
-      setIssueToDelete(null);
-      
-      toaster.create({
-        title: 'Issue Deleted',
-        description: 'Issue has been deleted successfully',
-        type: 'success',
-        duration: 3000,
-      });
-    } catch (error: any) {
-      toaster.create({
-        title: 'Delete Failed',
-        description: error.message || 'Failed to delete issue',
-        type: 'error',
-        duration: 3000,
-      });
-    }
+    deleteIssue.mutate(issueToDelete.id, {
+      onSuccess: () => {
+        setIsDeleteDialogOpen(false);
+        setIssueToDelete(null);
+      },
+    });
   };
 
   const handleRefresh = () => {

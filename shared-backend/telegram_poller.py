@@ -2,14 +2,11 @@
 Simple Telegram bot poller for local development
 This script polls for Telegram updates and forwards them to the Django backend
 """
-import os
 import requests
 import time
-from dotenv import load_dotenv
 
-load_dotenv()
+from crmAdmin.settings import TG_BOT_TOKEN as BOT_TOKEN, TG_WEBHOOK_SECRET
 
-BOT_TOKEN = os.getenv('TG_BOT_TOKEN')
 BACKEND_URL = 'http://localhost:8000/api/telegram/webhook/'
 
 def get_updates(offset=None):
@@ -20,13 +17,19 @@ def get_updates(offset=None):
         response = requests.get(url, params=params, timeout=35)
         return response.json()
     except Exception as e:
-        print(f'Error getting updates: {e}')
+        # The text of the error has the address, and that has the bot's token
+        print(f'Error getting updates: {type(e).__name__}')
         return None
 
 def forward_to_backend(update):
     """Forward update to Django backend"""
     try:
-        response = requests.post(BACKEND_URL, json=update, timeout=10)
+        response = requests.post(
+            BACKEND_URL,
+            json=update,
+            headers={'X-Telegram-Bot-Api-Secret-Token': TG_WEBHOOK_SECRET},
+            timeout=10
+        )
         if response.status_code == 200:
             try:
                 print(f'[OK] Processed update {update["update_id"]}')
@@ -49,7 +52,6 @@ def main():
     print('=' * 60)
     print('TELEGRAM BOT POLLER - Local Development Mode')
     print('=' * 60)
-    print(f'Bot Token: {BOT_TOKEN[:20]}...')
     print(f'Backend URL: {BACKEND_URL}')
     print('=' * 60)
     print('Waiting for messages... (Press Ctrl+C to stop)')

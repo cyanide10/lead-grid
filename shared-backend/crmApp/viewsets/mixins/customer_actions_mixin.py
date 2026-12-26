@@ -2,119 +2,85 @@
 Mixin for customer-related actions (notes, activities).
 """
 
-from rest_framework import status
-from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
+
 from crmApp.models import Activity
 from crmApp.services import RBACService
-import logging
-
-logger = logging.getLogger(__name__)
 
 
 class CustomerActionsMixin:
     """
-    Mixin for customer action methods (notes, activities, calls).
+    The notes and activities of a customer. Users get those of their own organization,
+    as others can have the same customer.
+    
+    Needs PermissionCheckMixin.
     """
     
-    def check_customer_action_permission(self, request, customer, action='update'):
-        """
-        Check permission for customer actions.
-        
-        Args:
-            request: Request object
-            customer: Customer instance
-            action: Action being performed (default: 'update')
-            
-        Raises:
-            PermissionDenied: If permission is not granted
-        """
-        organization = customer.organization
-        has_permission = (
-            RBACService.check_permission(request.user, organization, 'customer', action) or
-            RBACService.check_permission(request.user, organization, 'activity', 'create')
-        )
-        
-        if not has_permission:
-            raise PermissionDenied(
-                f'Permission denied. Required: customer:{action} or activity:create'
-            )
+    def _get_activities(self, customer):
+        return Activity.objects.filter(
+            customer=customer,
+            organization=self.get_organization_from_request(self.request, customer)
+        ).select_related('created_by').order_by('-created_at')
     
     def get_customer_notes(self, customer):
-        """
-        Get all notes for a customer.
-        
-        Args:
-            customer: Customer instance
-            
-        Returns:
-            List of note data dictionaries
-        """
-        notes = Activity.objects.filter(
-            customer=customer,
-            activity_type='note'
-        ).select_related('created_by').order_by('-created_at')
-        
-        return [{
-            'id': note.id,
-            'customer': note.customer_id,
-            'user': note.created_by_id if note.created_by else None,
-            'user_name': note.created_by.full_name if note.created_by else 'Unknown',
-            'note': note.description,
-            'created_at': note.created_at
-        } for note in notes]
+        """Get all notes for a customer, as dictionaries."""
+        return [self._describe_note(note) for note in self._get_activities(customer).filter(activity_type='note')]
     
-    def add_customer_note(self, customer, note_text, user):
+    def add_customer_note(self, customer, note_text):
         """
         Add a note to a customer.
         
-        Args:
-            customer: Customer instance
-            note_text: Note text content
-            user: User creating the note
-            
         Returns:
-            Activity instance
+            The note, like in get_customer_notes
+            
+        Raises:
+            PermissionDenied: Without customer:update or activity:create permission
         """
-        note = Activity.objects.create(
+        user = self.request.user
+        organization = self.get_organization_from_request(self.request, customer)
+        if not organization or not (
+            RBACService.check_permission(user, organization, 'customer', 'update')
+            or RBACService.check_permission(user, organization, 'activity', 'create')
+        ):
+            raise PermissionDenied('Permission denied. Required: customer:update or activity:create')
+        
+        return self._describe_note(Activity.objects.create(
+            organization=organization,
             customer=customer,
             activity_type='note',
-            subject=f'Note for {customer.name}',
+            title=f'Note for {customer.name}',
             description=note_text,
-            created_by=user,
-            is_completed=True
-        )
-        return note
+            status='completed',
+            created_by=user
+        ))
+    
+    @staticmethod
+    def _describe_note(note):
+        return {
+            'id': note.id,
+            'customer': note.customer_id,
+            'user': note.created_by_id,
+            'user_name': note.created_by.full_name if note.created_by else 'Unknown',
+            'note': note.description,
+            'created_at': note.created_at
+        }
     
     def get_customer_activities(self, customer, limit=50):
-        """
-        Get activities for a customer.
-        
-        Args:
-            customer: Customer instance
-            limit: Maximum number of activities to return
-            
-        Returns:
-            List of activity data dictionaries
-        """
-        activities = Activity.objects.filter(
-            customer=customer
-        ).select_related('created_by').order_by('-created_at')[:limit]
-        
+        """Get the latest activities for a customer, as dictionaries."""
         return [{
             'id': activity.id,
             'customer': activity.customer_id,
-            'deal': activity.deal_id if hasattr(activity, 'deal') else None,
+            'deal': activity.deal_id,
             'activity_type': activity.activity_type,
-            'subject': activity.subject,
+            'subject': activity.title,
             'description': activity.description,
             'scheduled_at': activity.scheduled_at,
             'completed_at': activity.completed_at,
-            'is_completed': activity.is_completed,
+            'is_completed': activity.status == 'completed',
             'created_by': {
                 'id': activity.created_by.id,
                 'name': activity.created_by.full_name
             } if activity.created_by else None,
             'created_at': activity.created_at,
             'updated_at': activity.updated_at
-        } for activity in activities]
+        } for activity in self._get_activities(customer)[:limit]]

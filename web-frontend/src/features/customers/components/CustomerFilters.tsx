@@ -62,7 +62,8 @@ const CustomerFilters = ({
             { value: 'all', label: 'All Status' },
             { value: 'active', label: 'Active' },
             { value: 'inactive', label: 'Inactive' },
-            { value: 'pending', label: 'Pending' },
+            { value: 'prospect', label: 'Prospect' },
+            { value: 'vip', label: 'VIP' },
           ]}
           width={{ base: '100%', sm: '180px' }}
           accentColor="purple"

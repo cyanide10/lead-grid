@@ -10,8 +10,9 @@ export interface Employee {
   code: string;  // From CodeMixin
   organization: number;
   user?: number;
-  first_name: string;
+  first_name: string;  // Lists of employees only have full_name
   last_name: string;
+  full_name: string;
   email: string;
   phone?: string;
   profile_image?: string;
@@ -59,6 +60,7 @@ export interface EmployeeFilters {
   status?: string;
   department?: string;
   search?: string;
+  page_size?: number;
 }
 
 class EmployeeService {

@@ -2,26 +2,25 @@
 Organization ViewSets
 """
 
-from rest_framework import viewsets, status
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 
-from crmApp.models import Organization, UserOrganization
+from crmApp.models import Organization, User, UserOrganization
 from crmApp.serializers import (
-    OrganizationSerializer,
     OrganizationCreateSerializer,
+    OrganizationSerializer,
     OrganizationUpdateSerializer,
     UserOrganizationSerializer,
 )
+from crmApp.utils.profile_context import get_user_active_profile, owns_organization
+from crmApp.utils.queries import find_by_id
+from crmApp.viewsets.mixins import ActionSerializerMixin
 
 
-import logging
-
-logger = logging.getLogger(__name__)
-
-
-class OrganizationViewSet(viewsets.ModelViewSet):
+class OrganizationViewSet(ActionSerializerMixin, viewsets.ModelViewSet):
     """
     ViewSet for Organization management.
     Only organization owners can update/delete organizations.
@@ -29,191 +28,110 @@ class OrganizationViewSet(viewsets.ModelViewSet):
     """
     queryset = Organization.objects.all()
     serializer_class = OrganizationSerializer
+    serializer_classes = {'create': OrganizationCreateSerializer, 'update': OrganizationUpdateSerializer}
     permission_classes = [IsAuthenticated]
     
-    def create(self, request, *args, **kwargs):
-        """Override create to add logging for duplicate name errors"""
-        logger.info(f"[OrganizationViewSet] Creating organization with data: {request.data}")
-        try:
-            return super().create(request, *args, **kwargs)
-        except Exception as e:
-            logger.error(f"[OrganizationViewSet] Error creating organization: {str(e)}")
-            raise
+    def get_queryset(self):
+        """
+        Vendors see the organizations that they own, others those that they are a member of
+        """
+        memberships = UserOrganization.objects.filter(user=self.request.user, is_active=True)
+        profile = get_user_active_profile(self.request.user)
+        if profile and profile.profile_type == 'vendor':
+            memberships = memberships.filter(is_owner=True)
+        return Organization.objects.filter(id__in=memberships.values('organization_id'))
     
     def update(self, request, *args, **kwargs):
-        """Override update to add logging for duplicate name errors"""
-        organization = self.get_object()
-        logger.info(f"[OrganizationViewSet] Updating organization {organization.id} with data: {request.data}")
-        
-        # Check if user is owner of this organization
-        membership = UserOrganization.objects.filter(
-            organization=organization,
-            user=request.user,
-            is_owner=True,
-            is_active=True
-        ).first()
-        
-        if not membership:
-            return Response(
-                {
-                    'error': 'Permission denied',
-                    'detail': 'Only organization owners can update organization details. Employees can only view organizations.'
-                },
-                status=status.HTTP_403_FORBIDDEN
+        if not owns_organization(request.user, self.get_object().id):
+            return self._permission_denied(
+                'Only organization owners can update organization details. '
+                'Employees can only view organizations.'
             )
-        
-        try:
-            return super().update(request, *args, **kwargs)
-        except Exception as e:
-            logger.error(f"[OrganizationViewSet] Error updating organization: {str(e)}")
-            raise
-    
-    def get_serializer_class(self):
-        if self.action == 'create':
-            return OrganizationCreateSerializer
-        elif self.action in ['update', 'partial_update']:
-            return OrganizationUpdateSerializer
-        return OrganizationSerializer
-    
-    def get_queryset(self):
-        """Filter organizations by user membership or ownership based on profile type"""
-        user = self.request.user
-        
-        # Get active profile to determine context
-        from crmApp.models import UserProfile
-        active_profile = UserProfile.objects.filter(
-            user=user,
-            is_primary=True,
-            status='active'
-        ).first()
-        
-        # If user is in vendor profile, only show organizations they OWN
-        if active_profile and active_profile.profile_type == 'vendor':
-            return Organization.objects.filter(
-                user_organizations__user=user,
-                user_organizations__is_owner=True,
-                user_organizations__is_active=True
-            ).distinct()
-        
-        # For employee/customer profiles, show organizations they're a member of
-        return Organization.objects.filter(
-            user_organizations__user=user,
-            user_organizations__is_active=True
-        ).distinct()
-    
-    def partial_update(self, request, *args, **kwargs):
-        """Override partial_update to ensure only owners can update organizations"""
-        return self.update(request, *args, **kwargs)
+        return super().update(request, *args, **kwargs)
     
     def destroy(self, request, *args, **kwargs):
-        """Override destroy to ensure only owners can delete organizations"""
-        organization = self.get_object()
-        
-        # Check if user is owner of this organization
-        membership = UserOrganization.objects.filter(
-            organization=organization,
-            user=request.user,
-            is_owner=True,
-            is_active=True
-        ).first()
-        
-        if not membership:
-            return Response(
-                {
-                    'error': 'Permission denied',
-                    'detail': 'Only organization owners can delete organizations.'
-                },
-                status=status.HTTP_403_FORBIDDEN
-            )
-        
+        if not owns_organization(request.user, self.get_object().id):
+            return self._permission_denied('Only organization owners can delete organizations.')
         return super().destroy(request, *args, **kwargs)
+    
+    def _permission_denied(self, detail):
+        return Response({'error': 'Permission denied', 'detail': detail}, status=status.HTTP_403_FORBIDDEN)
     
     @action(detail=False, methods=['get'])
     def my_organizations(self, request):
         """Get all organizations for current user"""
-        organizations = self.get_queryset()
-        serializer = self.get_serializer(organizations, many=True)
-        return Response(serializer.data)
+        return Response(self.get_serializer(self.get_queryset(), many=True).data)
     
     @action(detail=True, methods=['get'])
     def members(self, request, pk=None):
         """Get all members of an organization"""
-        organization = self.get_object()
         memberships = UserOrganization.objects.filter(
-            organization=organization,
+            organization=self.get_object(),
             is_active=True
-        )
-        serializer = UserOrganizationSerializer(memberships, many=True)
-        return Response(serializer.data)
+        ).select_related('user', 'organization')
+        return Response(UserOrganizationSerializer(memberships, many=True).data)
     
     @action(detail=False, methods=['get'])
     def all_organizations(self, request):
         """
-        Get all organizations in the database.
-        This is useful for customers raising issues - they should be able to see all organizations.
+        Get all organizations, for customers: they choose one when they raise an issue.
+        Others get the same as from the list.
         """
-        # For customers, return all organizations
-        # For other profile types, return filtered organizations (same as list)
-        from crmApp.models import UserProfile
-        active_profile = UserProfile.objects.filter(
-            user=request.user,
-            is_primary=True,
-            status='active'
-        ).first()
-        
-        if active_profile and active_profile.profile_type == 'customer':
-            # Customers can see all organizations when raising issues
-            organizations = Organization.objects.all().order_by('name')
+        profile = get_user_active_profile(request.user)
+        if profile and profile.profile_type == 'customer':
+            organizations = Organization.objects.order_by('name')
         else:
-            # For other profile types, use the same filtering as list
             organizations = self.get_queryset()
-        
-        serializer = self.get_serializer(organizations, many=True)
-        return Response(serializer.data)
+        return Response(self.get_serializer(organizations, many=True).data)
     
     @action(detail=True, methods=['post'])
     def add_member(self, request, pk=None):
         """Add a member to an organization"""
         organization = self.get_object()
-        
-        # Check if user is owner
-        membership = UserOrganization.objects.filter(
-            organization=organization,
-            user=request.user,
-            is_owner=True
-        ).first()
-        
-        if not membership:
+        if not owns_organization(request.user, organization.id):
             return Response(
                 {'error': 'Only organization owners can add members.'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        serializer = UserOrganizationSerializer(data={
-            **request.data,
-            'organization_id': organization.id
-        })
+        serializer = UserOrganizationSerializer(data={**request.data, 'organization_id': organization.id})
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class UserOrganizationViewSet(viewsets.ModelViewSet):
     """
-    ViewSet for UserOrganization relationships.
+    ViewSet for the memberships of the user's organizations. Only owners can change them.
     """
     queryset = UserOrganization.objects.all()
     serializer_class = UserOrganizationSerializer
     permission_classes = [IsAuthenticated]
     
     def get_queryset(self):
-        """Filter by user's organizations"""
-        user = self.request.user
+        memberships = UserOrganization.objects.filter(user=self.request.user, is_active=True)
         return UserOrganization.objects.filter(
-            organization__user_organizations__user=user,
-            organization__user_organizations__is_active=True
-        ).distinct()
+            organization_id__in=memberships.values('organization_id')
+        ).select_related('user', 'organization')
+    
+    def _check_owner(self, organization_id):
+        user = self.request.user
+        if not user.is_administrator and not owns_organization(user, organization_id):
+            raise PermissionDenied('Only organization owners can manage its members.')
+    
+    def check_object_permissions(self, request, obj):
+        super().check_object_permissions(request, obj)
+        if request.method not in SAFE_METHODS:
+            self._check_owner(obj.organization_id)
+    
+    def perform_create(self, serializer):
+        self._check_owner(serializer.validated_data.get('organization_id'))
+        serializer.save()
+    
+    def perform_update(self, serializer):
+        # Whose membership it is, and of what, can't change
+        membership = serializer.instance
+        serializer.save(user_id=membership.user_id, organization_id=membership.organization_id)
     
     @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
@@ -228,70 +146,38 @@ class UserOrganizationViewSet(viewsets.ModelViewSet):
         """
         Add an existing user as a collaborator to your organization.
         This is for adding partners or external collaborators who already have accounts.
+        
+        Request body: {"email": "partner@example.com"} or {"user_id": 123}
         """
-        from crmApp.models import User
-        
-        # Get vendor's organization
-        user_org = request.user.user_organizations.filter(
-            is_active=True,
-            is_owner=True  # Only owners can add collaborators
-        ).first()
-        
-        if not user_org:
+        ownership = request.user.user_organizations.filter(is_active=True, is_owner=True).first()
+        if not ownership:
             return Response(
                 {'error': 'You must be an organization owner to add collaborators'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        organization = user_org.organization
-        
-        # Get the user to add (by email or user_id)
         email = request.data.get('email')
         user_id = request.data.get('user_id')
-        
         if not email and not user_id:
             return Response(
                 {'error': 'Either email or user_id is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        try:
-            # Find the user
-            if email:
-                user_to_add = User.objects.get(email=email)
-            else:
-                user_to_add = User.objects.get(id=user_id)
-            
-            # Check if already a member
-            if UserOrganization.objects.filter(
-                user=user_to_add,
-                organization=organization
-            ).exists():
-                return Response(
-                    {'error': 'User is already a member of this organization'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Add to organization
-            membership = UserOrganization.objects.create(
-                user=user_to_add,
-                organization=organization,
-                is_owner=False,
-                is_active=True
-            )
-            
-            return Response({
-                'message': 'Collaborator added successfully',
-                'membership': UserOrganizationSerializer(membership).data
-            }, status=status.HTTP_201_CREATED)
-            
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email).first() if email else find_by_id(User.objects, user_id)
+        if not user:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+        
+        membership, created = UserOrganization.objects.get_or_create(
+            user=user,
+            organization=ownership.organization
+        )
+        if not created:
             return Response(
-                {'error': 'User not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
-        except Exception as e:
-            return Response(
-                {'error': str(e)},
+                {'error': 'User is already a member of this organization'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        return Response({
+            'message': 'Collaborator added successfully',
+            'membership': UserOrganizationSerializer(membership).data
+        }, status=status.HTTP_201_CREATED)

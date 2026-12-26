@@ -33,7 +33,7 @@ class CreateIssueCommentSerializer(serializers.ModelSerializer):
         # Set author and author_name
         validated_data['author'] = user
         if user:
-            validated_data['author_name'] = f"{user.first_name} {user.last_name}".strip() or user.username
+            validated_data['author_name'] = user.full_name
         else:
             validated_data['author_name'] = 'Unknown User'
         

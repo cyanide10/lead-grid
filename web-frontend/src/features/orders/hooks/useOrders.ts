@@ -1,162 +1,65 @@
 /**
- * useOrders Hook
- * React Query hook for order data fetching and management
+ * Queries and mutations for orders
  */
-
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { useNotifyingMutation } from '@/hooks/useNotifyingMutation';
+import { useOrganizationQuery } from '@/hooks/useOrganizationQuery';
 import { orderService } from '../services';
-import { toaster } from '@/components/ui/toaster';
-import { useProfile } from '@/contexts/ProfileContext';
-import type { CreateOrderData, UpdateOrderData, OrderFilters } from '../types';
+import type { CreateOrderData, UpdateOrderData, OrderFilters } from '@/types';
 
-const ORDERS_QUERY_KEY = 'orders';
+const ORDERS = 'orders';
+const ORDER_QUERIES = [[ORDERS]];
 
-export const useOrders = (filters?: OrderFilters) => {
-  const { activeOrganizationId } = useProfile();
-  const organizationId = activeOrganizationId;
+export const useOrders = (filters?: OrderFilters) =>
+  useOrganizationQuery<OrderFilters, Awaited<ReturnType<typeof orderService.getAll>>>(
+    [ORDERS],
+    orderService.getAll,
+    filters
+  );
 
-  const queryFilters: OrderFilters = {
-    ...filters,
-    organization: organizationId || undefined,
-  };
-
-  return useQuery({
-    queryKey: [ORDERS_QUERY_KEY, queryFilters],
-    queryFn: () => orderService.getAll(queryFilters),
-    enabled: !!organizationId,
-  });
-};
-
-export const useOrder = (id: number) => {
-  return useQuery({
-    queryKey: [ORDERS_QUERY_KEY, id],
+export const useOrder = (id: number) =>
+  useQuery({
+    queryKey: [ORDERS, id],
     queryFn: () => orderService.getById(id),
     enabled: !!id,
   });
-};
 
-export const useOrderStats = (filters?: OrderFilters) => {
-  const { activeOrganizationId } = useProfile();
-  const organizationId = activeOrganizationId;
+export const useOrderStats = (filters?: OrderFilters) =>
+  useOrganizationQuery([ORDERS, 'stats'], () => orderService.getStats(), filters);
 
-  const queryFilters: OrderFilters = {
-    ...filters,
-    organization: organizationId || undefined,
-  };
+export const useOrderMutations = () => ({
+  createOrder: useNotifyingMutation({
+    mutationFn: (data: CreateOrderData) => orderService.create(data),
+    success: { title: 'Order Created', description: 'Order has been created successfully' },
+    failure: { title: 'Error', description: 'Failed to create order' },
+    invalidates: ORDER_QUERIES,
+  }),
 
-  return useQuery({
-    queryKey: [ORDERS_QUERY_KEY, 'stats', queryFilters],
-    queryFn: () => orderService.getStats(),
-    enabled: !!organizationId,
-  });
-};
+  updateOrder: useNotifyingMutation({
+    mutationFn: ({ id, data }: { id: number; data: UpdateOrderData }) => orderService.update(id, data),
+    success: { title: 'Order Updated', description: 'Order has been updated successfully' },
+    failure: { title: 'Error', description: 'Failed to update order' },
+    invalidates: ORDER_QUERIES,
+  }),
 
-export const useOrderMutations = () => {
-  const queryClient = useQueryClient();
-
-  const createOrder = useMutation({
-    mutationFn: (data: CreateOrderData) => {
-      return orderService.create(data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [ORDERS_QUERY_KEY] });
-      toaster.create({
-        title: 'Order Created',
-        description: 'Order has been created successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to create order',
-        type: 'error',
-      });
-    },
-  });
-
-  const updateOrder = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateOrderData }) =>
-      orderService.update(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [ORDERS_QUERY_KEY] });
-      toaster.create({
-        title: 'Order Updated',
-        description: 'Order has been updated successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to update order',
-        type: 'error',
-      });
-    },
-  });
-
-  const deleteOrder = useMutation({
+  deleteOrder: useNotifyingMutation({
     mutationFn: (id: number) => orderService.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [ORDERS_QUERY_KEY] });
-      toaster.create({
-        title: 'Order Deleted',
-        description: 'Order has been deleted successfully',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to delete order',
-        type: 'error',
-      });
-    },
-  });
+    success: { title: 'Order Deleted', description: 'Order has been deleted successfully' },
+    failure: { title: 'Error', description: 'Failed to delete order' },
+    invalidates: ORDER_QUERIES,
+  }),
 
-  const completeOrder = useMutation({
+  completeOrder: useNotifyingMutation({
     mutationFn: (id: number) => orderService.complete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [ORDERS_QUERY_KEY] });
-      toaster.create({
-        title: 'Order Completed',
-        description: 'Order has been marked as completed',
-        type: 'success',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to complete order',
-        type: 'error',
-      });
-    },
-  });
+    success: { title: 'Order Completed', description: 'Order has been marked as completed' },
+    failure: { title: 'Error', description: 'Failed to complete order' },
+    invalidates: ORDER_QUERIES,
+  }),
 
-  const cancelOrder = useMutation({
+  cancelOrder: useNotifyingMutation({
     mutationFn: (id: number) => orderService.cancel(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [ORDERS_QUERY_KEY] });
-      toaster.create({
-        title: 'Order Cancelled',
-        description: 'Order has been cancelled',
-        type: 'info',
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error',
-        description: error.message || 'Failed to cancel order',
-        type: 'error',
-      });
-    },
-  });
-
-  return {
-    createOrder,
-    updateOrder,
-    deleteOrder,
-    completeOrder,
-    cancelOrder,
-  };
-};
+    success: { title: 'Order Cancelled', description: 'Order has been cancelled', type: 'info' },
+    failure: { title: 'Error', description: 'Failed to cancel order' },
+    invalidates: ORDER_QUERIES,
+  }),
+});

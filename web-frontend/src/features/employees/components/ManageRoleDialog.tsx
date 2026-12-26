@@ -22,7 +22,8 @@ import {
 } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import CustomSelect from '@/components/ui/CustomSelect';
-import { Toaster, toaster } from '@/components/ui/toaster';
+import { toaster } from '@/components/ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { roleService, employeeService, type Employee, type Role } from '@/services';
 import { useProfile } from '@/contexts/ProfileContext';
 
@@ -80,10 +81,7 @@ export const ManageRoleDialog = ({
       // For role assignment, we typically want all active roles
       filters.is_active = true;
       
-      console.log('🔍 Fetching roles with filters:', filters);
       const fetchedRoles = await roleService.getRoles(filters);
-      console.log('✅ Fetched roles:', fetchedRoles);
-      console.log('📊 Total roles fetched:', fetchedRoles?.length || 0);
       
       setRoles(fetchedRoles || []);
     } catch (error: any) {
@@ -120,57 +118,30 @@ export const ManageRoleDialog = ({
 
     try {
       const roleId = parseInt(selectedRoleId);
-      console.log('🔄 Updating employee role:', {
-        employeeId: employee.id,
-        employeeName: `${employee.first_name} ${employee.last_name}`,
-        roleId: roleId,
-        roleName: roles.find(r => r.id === roleId)?.name,
-        organizationId: activeOrganizationId
-      });
       
       const updateData = {
         role: roleId,
       };
       
-      console.log('📤 Sending update request:', updateData);
       
       const updatedEmployee = await employeeService.updateEmployee(employee.id, updateData);
       
-      console.log('✅ Employee updated:', updatedEmployee);
-      console.log('✅ Updated role:', updatedEmployee.role, updatedEmployee.role_name);
 
       toaster.create({
         title: 'Role Updated',
-        description: `Role has been updated for ${employee.first_name} ${employee.last_name}`,
+        description: `Role has been updated for ${employee.full_name}`,
         type: 'success',
         duration: 3000,
       });
 
       onSuccess?.();
       handleClose();
-    } catch (error: any) {
-      console.error('❌ Error updating role:', error);
-      
-      // Extract detailed error message
-      let errorMessage = 'Failed to update employee role';
-      if (error.response?.data) {
-        const errorData = error.response.data;
-        if (errorData.role) {
-          errorMessage = Array.isArray(errorData.role) ? errorData.role[0] : errorData.role;
-        } else if (errorData.detail) {
-          errorMessage = errorData.detail;
-        } else if (errorData.message) {
-          errorMessage = errorData.message;
-        } else if (typeof errorData === 'string') {
-          errorMessage = errorData;
-        }
-      } else if (error.message) {
-        errorMessage = error.message;
-      }
-      
+    } catch (error) {
+      console.error('Error updating role:', error);
+
       toaster.create({
         title: 'Update Failed',
-        description: errorMessage,
+        description: getErrorMessage(error, 'Failed to update employee role'),
         type: 'error',
         duration: 5000,
       });
@@ -184,15 +155,11 @@ export const ManageRoleDialog = ({
     label: role.name,
   }));
   
-  console.log('Current roles state:', roles);
-  console.log('Generated roleOptions:', roleOptions);
-  console.log('Selected role ID:', selectedRoleId);
 
   if (!employee) return null;
 
   return (
     <>
-      <Toaster />
       <DialogRoot 
         open={isOpen} 
         onOpenChange={(e) => !e.open && handleClose()}
@@ -217,7 +184,7 @@ export const ManageRoleDialog = ({
               >
                 <VStack align="start" gap={2}>
                   <Text fontWeight="bold" fontSize="md">
-                    {employee.first_name} {employee.last_name}
+                    {employee.full_name}
                   </Text>
                   <HStack gap={2}>
                     <Text fontSize="sm" color="gray.600">
@@ -254,11 +221,7 @@ export const ManageRoleDialog = ({
                   <CustomSelect
                     value={selectedRoleId}
                     onChange={(val) => {
-                      console.log('[ManageRoleDialog] Role selected:', val);
-                      console.log('[ManageRoleDialog] Current selectedRoleId:', selectedRoleId);
-                      console.log('[ManageRoleDialog] Setting selectedRoleId to:', val);
                       setSelectedRoleId(val);
-                      console.log('[ManageRoleDialog] selectedRoleId after setState (will update on next render):', val);
                     }}
                     options={roleOptions}
                     placeholder={isFetchingRoles ? "Loading roles..." : "Select a role"}

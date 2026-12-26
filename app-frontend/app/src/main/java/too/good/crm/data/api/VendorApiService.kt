@@ -58,7 +58,7 @@ interface VendorApiService {
     @PATCH("vendors/{id}/")
     suspend fun patchVendor(
         @Path("id") id: Int,
-        @Body updates: Map<String, Any>
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
     ): Vendor
     
     /**

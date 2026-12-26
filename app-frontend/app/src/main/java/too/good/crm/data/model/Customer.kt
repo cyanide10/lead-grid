@@ -1,6 +1,8 @@
 package too.good.crm.data.model
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import too.good.crm.data.api.IdAdapter
 
 data class Customer(
     val id: Int = 0,
@@ -13,11 +15,10 @@ data class Customer(
     @SerializedName("full_name")
     val fullName: String? = null,
     val email: String = "",
-    val phone: String = "",
+    val phone: String? = null,
     val company: String? = null,
     @SerializedName("company_name")
     val companyName: String? = null,
-    val organization: String? = null,  // Alias for company_name from backend
     @SerializedName("customer_type")
     val customerType: String? = null,
     val status: String? = "active",
@@ -34,8 +35,7 @@ data class Customer(
     val jobTitle: String? = null,
     val industry: String? = null,
     val notes: String? = null,
-    @SerializedName("assigned_to")
-    val assignedTo: Int? = null,
+    @SerializedName("assigned_to") @JsonAdapter(IdAdapter::class) val assignedTo: Int? = null,
     @SerializedName("assigned_to_name")
     val assignedToName: String? = null,
     @SerializedName("total_value")

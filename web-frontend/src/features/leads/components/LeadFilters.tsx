@@ -1,7 +1,7 @@
 import { Box, HStack, Input, Button, Stack } from '@chakra-ui/react';
 import { FiSearch, FiFilter, FiPlus } from 'react-icons/fi';
 import CustomSelect from '@/components/ui/CustomSelect';
-import type { LeadFilters as LeadFiltersType, LeadStatus, LeadSource } from '../../types';
+import type { LeadFilters as LeadFiltersType, LeadStatus, LeadSource } from '@/types';
 
 interface LeadFiltersProps {
   filters: LeadFiltersType;
@@ -15,8 +15,7 @@ const statusOptions = [
   { value: 'new', label: 'New' },
   { value: 'contacted', label: 'Contacted' },
   { value: 'qualified', label: 'Qualified' },
-  { value: 'proposal', label: 'Proposal' },
-  { value: 'negotiation', label: 'Negotiation' },
+  { value: 'unqualified', label: 'Unqualified' },
   { value: 'converted', label: 'Converted' },
   { value: 'lost', label: 'Lost' },
 ];

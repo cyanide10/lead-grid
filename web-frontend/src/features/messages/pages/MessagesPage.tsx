@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/dialog';
 import { FiMessageSquare, FiSend, FiPlus, FiSearch, FiExternalLink } from 'react-icons/fi';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
-import { useMessages, useConversations, useSendMessage, useRecipients, useMessagesWithUser, useUnreadCount, useMarkMessageRead } from '../hooks/useMessages';
+import { AI_ASSISTANT_ID, useConversations, useSendMessage, useRecipients, useMessagesWithUser, useUnreadCount, useMarkMessageRead } from '../hooks/useMessages';
 import { useAuth } from '@/hooks/useAuth';
 import { usePermissions } from '@/contexts/PermissionContext';
 import { toaster } from '@/components/ui/toaster';
@@ -66,9 +66,6 @@ const formatTimeAgo = (date: string | Date): string => {
   return then.toLocaleDateString();
 };
 
-// Special ID for AI Assistant
-const AI_ASSISTANT_ID = -1;
-
 const MessagesPage = () => {
   const { user } = useAuth();
   const { isVendor, isEmployee } = usePermissions();
@@ -78,31 +75,9 @@ const MessagesPage = () => {
   const [isNewMessageDialogOpen, setIsNewMessageDialogOpen] = useState(false);
   const [selectedRecipientId, setSelectedRecipientId] = useState<string>('');
 
-  const { data: conversations, isLoading: conversationsLoading, error: conversationsError } = useConversations();
-  // Only fetch messages for real users (not AI Assistant)
-  const { data: messages, isLoading: messagesLoading, error: messagesError } = useMessagesWithUser(
-    selectedUserId === AI_ASSISTANT_ID ? null : selectedUserId
-  );
+  const { data: conversations, isLoading: conversationsLoading } = useConversations();
+  const { data: messages, isLoading: messagesLoading, error: messagesError } = useMessagesWithUser(selectedUserId);
 
-  // Debug logging - detailed
-  React.useEffect(() => {
-    console.log('===== MESSAGES PAGE STATE =====');
-    console.log('User:', { id: user?.id, email: user?.email });
-    console.log('Conversations Loading:', conversationsLoading);
-    console.log('Conversations Error:', conversationsError);
-    console.log('Conversations Count:', conversations?.length || 0);
-    console.log('Conversations Sample:', conversations?.slice(0, 2));
-    console.log('---');
-    console.log('Selected User ID:', selectedUserId);
-    console.log('Is AI Assistant:', selectedUserId === AI_ASSISTANT_ID);
-    console.log('Messages Loading:', messagesLoading);
-    console.log('Has Error:', !!messagesError);
-    console.log('Messages Data Type:', typeof messages);
-    console.log('Messages Is Array:', Array.isArray(messages));
-    console.log('Messages Count:', messages?.length || 0);
-    console.log('Messages Sample:', messages?.slice(0, 3));
-    console.log('==============================');
-  }, [user, conversations, conversationsLoading, conversationsError, selectedUserId, messages, messagesLoading, messagesError]);
   const { data: recipients } = useRecipients();
   const { data: unreadCount } = useUnreadCount();
   const sendMessage = useSendMessage();
@@ -131,16 +106,13 @@ const MessagesPage = () => {
     }
 
     try {
-      const newMessage = await sendMessage.mutateAsync({
+      await sendMessage.mutateAsync({
         recipient_id: selectedUserId,
         content: messageContent,
       });
       
       // Clear form immediately
       setMessageContent('');
-      
-      // Message will appear via Pusher real-time update, but we can also optimistically add it
-      // The sendMessage mutation already handles cache updates
       
       toaster.create({
         title: 'Success',
@@ -198,17 +170,6 @@ const MessagesPage = () => {
 
   const selectedParticipant = selectedConversation?.other_participant;
 
-  // Debug selected participant
-  React.useEffect(() => {
-    if (selectedUserId) {
-      console.log('👤 Selected Participant:', {
-        userId: selectedUserId,
-        conversation: selectedConversation,
-        participant: selectedParticipant
-      });
-    }
-  }, [selectedUserId, selectedConversation, selectedParticipant]);
-
   return (
     <DashboardLayout title="Messages">
       <HStack align="stretch" gap={4} h="calc(100vh - 80px)" minH="600px">
@@ -239,8 +200,8 @@ const MessagesPage = () => {
                     size="sm"
                     colorPalette="purple"
                     onClick={() => setIsNewMessageDialogOpen(true)}
-                    leftIcon={<FiPlus />}
                   >
+                    <FiPlus />
                     New Message
                   </Button>
                 )}
@@ -296,7 +257,7 @@ const MessagesPage = () => {
                       </Text>
                     </HStack>
                   </HStack>
-                  <Text fontSize="xs" color="gray.600" mb={2} noOfLines={2}>
+                  <Text fontSize="xs" color="gray.600" mb={2} lineClamp={2}>
                     Connect with LeadGrid Bot on Telegram for quick access to your CRM
                   </Text>
                   <Button
@@ -304,9 +265,9 @@ const MessagesPage = () => {
                     colorPalette="blue"
                     variant="outline"
                     onClick={() => window.open('https://t.me/LeadGrid_bot', '_blank')}
-                    leftIcon={<FiExternalLink size={12} />}
                     width="100%"
                   >
+                    <FiExternalLink size={12} />
                     Open LeadGrid Bot
                   </Button>
                 </Box>
@@ -334,7 +295,7 @@ const MessagesPage = () => {
                       </Badge>
                     </HStack>
                   </HStack>
-                  <Text fontSize="xs" color="gray.600" noOfLines={1}>
+                  <Text fontSize="xs" color="gray.600" lineClamp={1}>
                     {isVendor || isEmployee 
                       ? 'Ask me about your CRM data, analytics, and more'
                       : 'Get instant help with your orders, issues, and inquiries'}
@@ -383,7 +344,7 @@ const MessagesPage = () => {
                       
                       {conversation.last_message && (
                         <HStack justify="space-between" align="start">
-                          <Text fontSize="xs" color="gray.600" noOfLines={1} flex={1} wordBreak="break-word">
+                          <Text fontSize="xs" color="gray.600" lineClamp={1} flex={1} wordBreak="break-word">
                             {conversation.last_message.content}
                           </Text>
                           <Text fontSize="xs" color="gray.400" flexShrink={0} ml={2}>
@@ -536,8 +497,8 @@ const MessagesPage = () => {
                       onClick={handleSendMessage}
                       disabled={!messageContent.trim() || sendMessage.isPending}
                       loading={sendMessage.isPending}
-                      leftIcon={<FiSend />}
                     >
+                      <FiSend />
                       Send
                     </Button>
                   </HStack>

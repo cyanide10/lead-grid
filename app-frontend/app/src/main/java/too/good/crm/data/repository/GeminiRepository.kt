@@ -1,23 +1,22 @@
 package too.good.crm.data.repository
 
-import android.content.Context
 import android.util.Log
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import too.good.crm.data.BackendUrlManager
 import too.good.crm.data.NetworkResult
-import too.good.crm.data.api.ApiClient
 import too.good.crm.data.api.*
 import too.good.crm.data.safeApiCall
-import java.io.BufferedReader
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -25,18 +24,28 @@ import java.util.concurrent.TimeUnit
  * Gemini AI Repository
  * Handles all AI Assistant operations including streaming chat
  */
-class GeminiRepository(private val context: Context? = null) {
-    private val apiService = ApiClient.geminiApiService
+class GeminiRepository {
+    private val apiService get() = ApiClient.geminiApiService
     
     companion object {
         private const val TAG = "GeminiRepository"
+        
+        // Not the client of ApiClient: its log would wait for the end of the stream, and
+        // an answer can take longer to begin
+        private val streamingClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
     }
     
     /**
      * Check if Gemini service is available
      */
     suspend fun checkStatus(): NetworkResult<GeminiStatusResponse> = safeApiCall {
-        apiService.checkStatus().body()!!
+        apiService.checkStatus()
     }
     
     /**
@@ -45,130 +54,75 @@ class GeminiRepository(private val context: Context? = null) {
      * 
      * @param message User message
      * @param conversationId Optional conversation ID (will be generated if not provided)
-     * @param history Optional conversation history
-     * @return Flow of streaming events
+     * @param history Optional previous messages, without this one
+     * @return Flow of streaming events. The last one is Completed or Error.
      */
     fun streamChat(
         message: String,
         conversationId: String? = null,
         history: List<GeminiMessage>? = null
     ): Flow<GeminiStreamEvent> = flow {
-        val finalConversationId = conversationId ?: UUID.randomUUID().toString()
-        
         try {
-            // Create request body
-            val requestBody = JSONObject().apply {
-                put("message", message)
-                put("conversation_id", finalConversationId)
-                history?.let {
-                    val historyArray = org.json.JSONArray()
-                    it.forEach { msg ->
-                        historyArray.put(JSONObject().apply {
-                            put("role", msg.role)
-                            put("content", msg.content)
-                        })
-                    }
-                    put("history", historyArray)
-                }
-            }.toString()
-            
-            // Create OkHttp client for streaming
-            val client = OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
-                .build()
-            
-            // Get base URL from BackendUrlManager (dynamic) or BuildConfig (fallback)
-            val baseUrl = if (context != null) {
-                BackendUrlManager.getBackendUrl(context)
-            } else {
-                too.good.crm.BuildConfig.BACKEND_URL
-            }
-            val authToken = ApiClient.getAuthToken()
-            
-            // Create request
+            val body = GeminiChatRequest(message, conversationId ?: UUID.randomUUID().toString(), history)
             val request = Request.Builder()
-                .url("${baseUrl}gemini/chat/")
-                .post(requestBody.toRequestBody("application/json".toMediaType()))
-                .apply {
-                    authToken?.let { header("Authorization", "Token $it") }
-                }
+                .url("${ApiClient.getBaseUrl()}gemini/chat/")
+                .post(Gson().toJson(body).toRequestBody("application/json".toMediaType()))
+                .apply { ApiClient.getAuthToken()?.let { header("Authorization", "Token $it") } }
                 .build()
             
-            Log.d(TAG, "Starting SSE stream for conversation: $finalConversationId")
-            
-            // Execute request and process stream
-            client.newCall(request).execute().use { response ->
+            streamingClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string() ?: "Unknown error"
-                    Log.e(TAG, "SSE request failed: ${response.code} - $errorBody")
-                    emit(GeminiStreamEvent.Error("Request failed: ${response.code}"))
+                    val reason = parseServerMessage(response.body?.string().orEmpty())
+                    emit(GeminiStreamEvent.Error(reason ?: "Request failed: ${response.code}"))
                     return@flow
                 }
                 
-                val source = response.body?.source()
-                if (source == null) {
-                    Log.e(TAG, "Response body is null")
-                    emit(GeminiStreamEvent.Error("Response body is null"))
-                    return@flow
+                response.body?.charStream()?.buffered()?.lineSequence()?.forEach { line ->
+                    val event = parseEvent(line) ?: return@forEach
+                    emit(event)
+                    if (event is GeminiStreamEvent.Completed || event is GeminiStreamEvent.Error) return@flow
                 }
-                
-                // Read SSE stream line by line
-                val reader = source.inputStream().bufferedReader()
-                var line: String?
-                
-                while (reader.readLine().also { line = it } != null) {
-                    val currentLine = line ?: continue
-                    
-                    // SSE format: "data: {...}\n\n"
-                    if (currentLine.startsWith("data: ")) {
-                        val jsonData = currentLine.substring(6) // Remove "data: " prefix
-                        
-                        try {
-                            val json = JSONObject(jsonData)
-                            val type = json.getString("type")
-                            
-                            when (type) {
-                                "connected" -> {
-                                    val convId = json.getString("conversation_id")
-                                    Log.d(TAG, "SSE Connected: $convId")
-                                    emit(GeminiStreamEvent.Connected(convId))
-                                }
-                                "message" -> {
-                                    val content = json.getString("content")
-                                    emit(GeminiStreamEvent.Message(content))
-                                }
-                                "completed" -> {
-                                    val convId = json.getString("conversation_id")
-                                    Log.d(TAG, "SSE Completed: $convId")
-                                    emit(GeminiStreamEvent.Completed(convId))
-                                }
-                                else -> {
-                                    Log.w(TAG, "Unknown SSE event type: $type")
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error parsing SSE data: $jsonData", e)
-                            // Continue reading, don't break the stream
-                        }
-                    }
-                }
-                
-                reader.close()
+                emit(GeminiStreamEvent.Error("The connection ended before the answer was complete."))
             }
-            
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error in stream chat", e)
-            emit(GeminiStreamEvent.Error(e.message ?: "Unknown error"))
+            emit(GeminiStreamEvent.Error(e.userMessage()))
         }
     }.flowOn(Dispatchers.IO)
+    
+    /**
+     * Read a line of the stream: "data: {...}". Others, such as empty ones, give null.
+     */
+    private fun parseEvent(line: String): GeminiStreamEvent? {
+        if (!line.startsWith("data: ")) return null
+        val json = try {
+            JsonParser.parseString(line.removePrefix("data: ")) as? JsonObject
+        } catch (e: JsonParseException) {
+            Log.e(TAG, "Unreadable event in the stream", e)
+            null
+        } ?: return null
+        
+        fun text(name: String) = json[name]?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        
+        return when (val type = text("type")) {
+            "connected" -> GeminiStreamEvent.Connected(text("conversation_id"))
+            "message" -> GeminiStreamEvent.Message(text("content"))
+            "completed" -> GeminiStreamEvent.Completed(text("conversation_id"))
+            "error" -> GeminiStreamEvent.Error(text("error").ifEmpty { "Unknown error" })
+            else -> {
+                Log.w(TAG, "Unknown SSE event type: $type")
+                null
+            }
+        }
+    }
     
     /**
      * Get conversation history
      */
     suspend fun getConversation(conversationId: String): NetworkResult<GeminiConversationResponse> = safeApiCall {
-        apiService.getConversation(conversationId).body()!!
+        apiService.getConversation(conversationId)
     }
     
     /**

@@ -21,7 +21,7 @@ export const PageHeader = ({
     sm: 'lg',
     md: 'xl',
     lg: '2xl',
-  };
+  } as const;
 
   return (
     <Box

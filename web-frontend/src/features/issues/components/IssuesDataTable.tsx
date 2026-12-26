@@ -23,7 +23,7 @@ interface IssuesDataTableProps {
 
 const getPriorityColor = (priority: string) => {
   switch (priority) {
-    case 'critical':
+    case 'urgent':
       return 'red';
     case 'high':
       return 'orange';

@@ -124,7 +124,7 @@ const NotFoundPage = () => {
             </Text>
             <HStack gap={4} flexWrap="wrap" justify="center">
               <Button
-                variant="link"
+                variant="plain"
                 colorPalette="blue"
                 size="sm"
                 onClick={() => navigate('/dashboard')}
@@ -132,7 +132,7 @@ const NotFoundPage = () => {
                 Dashboard
               </Button>
               <Button
-                variant="link"
+                variant="plain"
                 colorPalette="blue"
                 size="sm"
                 onClick={() => navigate('/customers')}
@@ -140,7 +140,7 @@ const NotFoundPage = () => {
                 Customers
               </Button>
               <Button
-                variant="link"
+                variant="plain"
                 colorPalette="blue"
                 size="sm"
                 onClick={() => navigate('/sales')}
@@ -148,7 +148,7 @@ const NotFoundPage = () => {
                 Sales
               </Button>
               <Button
-                variant="link"
+                variant="plain"
                 colorPalette="blue"
                 size="sm"
                 onClick={() => navigate('/activities')}

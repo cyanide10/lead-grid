@@ -1,7 +1,5 @@
 package too.good.crm.features.client
 
-import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.OrderStats
 import too.good.crm.data.model.VendorStats
 import too.good.crm.data.repository.OrderRepository
@@ -18,7 +17,7 @@ import too.good.crm.data.repository.VendorRepository
  * Client Dashboard ViewModel
  * Manages state and data for the client dashboard
  */
-class ClientDashboardViewModel(private val context: Context) : ViewModel() {
+class ClientDashboardViewModel : ViewModel() {
     
     private val vendorRepository = VendorRepository()
     private val orderRepository = OrderRepository()
@@ -30,57 +29,21 @@ class ClientDashboardViewModel(private val context: Context) : ViewModel() {
      * Load all dashboard data
      */
     fun loadDashboardData(refresh: Boolean = false) {
-        if (_uiState.value.isLoading && !refresh) {
-            Log.d(TAG, "Already loading, skipping...")
-            return
-        }
+        if (_uiState.value.isLoading && !refresh) return
         
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                error = null
-            )
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
-            try {
-                // Load vendor stats
-                val vendorStatsResult = vendorRepository.getVendorStats()
-                
-                // Load order stats
-                val orderStatsResult = orderRepository.getOrderStats()
-                
-                // Process results
-                when {
-                    vendorStatsResult is NetworkResult.Success && orderStatsResult is NetworkResult.Success -> {
-                        _uiState.value = _uiState.value.copy(
-                            vendorStats = vendorStatsResult.data,
-                            orderStats = orderStatsResult.data,
-                            isLoading = false,
-                            error = null
-                        )
-                        Log.d(TAG, "✅ Dashboard data loaded successfully")
-                        Log.d(TAG, "Vendors: ${vendorStatsResult.data.totalVendors}, Orders: ${orderStatsResult.data.total}")
-                    }
-                    vendorStatsResult is NetworkResult.Error -> {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = vendorStatsResult.message ?: "Failed to load vendor statistics"
-                        )
-                        Log.e(TAG, "❌ Error loading vendor stats: ${vendorStatsResult.message}")
-                    }
-                    orderStatsResult is NetworkResult.Error -> {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = orderStatsResult.message ?: "Failed to load order statistics"
-                        )
-                        Log.e(TAG, "❌ Error loading order stats: ${orderStatsResult.message}")
-                    }
+            val vendorStats = vendorRepository.getVendorStats()
+            val orderStats = orderRepository.getOrderStats()
+            
+            _uiState.value = if (vendorStats is NetworkResult.Success && orderStats is NetworkResult.Success) {
+                ClientDashboardUiState(vendorStats.data, orderStats.data)
+            } else {
+                val errors = listOf(vendorStats, orderStats).mapNotNull { result ->
+                    result.fold(onSuccess = { null }, onFailure = { it })
                 }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Error loading dashboard: ${e.message}"
-                )
-                Log.e(TAG, "❌ Exception loading dashboard data", e)
+                _uiState.value.copy(isLoading = false, error = errors.first())
             }
         }
     }
@@ -89,7 +52,6 @@ class ClientDashboardViewModel(private val context: Context) : ViewModel() {
      * Refresh dashboard data
      */
     fun refresh() {
-        Log.d(TAG, "🔄 Refreshing dashboard data...")
         loadDashboardData(refresh = true)
     }
     
@@ -98,10 +60,6 @@ class ClientDashboardViewModel(private val context: Context) : ViewModel() {
      */
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
-    }
-    
-    companion object {
-        private const val TAG = "ClientDashboardVM"
     }
 }
 

@@ -6,13 +6,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import too.good.crm.data.model.User
+import too.good.crm.data.UserSession
 import too.good.crm.data.model.UserProfile
+import too.good.crm.data.model.primary
 import too.good.crm.data.repository.ProfileRepository
-import too.good.crm.data.repository.PermissionRepository
-import too.good.crm.data.rbac.PermissionManager
+import too.good.crm.data.rbac.PermissionInitializer
 import android.content.Context
-import android.util.Log
 
 /**
  * UI State for Profile Management
@@ -29,20 +28,8 @@ data class ProfileUiState(
     val isSwitching: Boolean = false
 )
 
-/**
- * Sealed class for Profile Switch Result
- * Provides exhaustive when() checking and type-safe result handling
- * Following Kotlin best practices for representing restricted class hierarchies
- */
-sealed class ProfileSwitchResult {
-    data class Success(val user: User) : ProfileSwitchResult()
-    data class Error(val message: String) : ProfileSwitchResult()
-    object Loading : ProfileSwitchResult()
-}
-
 class ProfileViewModel(context: Context) : ViewModel() {
     private val repository = ProfileRepository(context)
-    private val context = context
     
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
@@ -60,37 +47,20 @@ class ProfileViewModel(context: Context) : ViewModel() {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             
             // Try role selection API first
-            repository.getAvailableProfiles()
-                .onSuccess { profiles ->
-                    // Find active profile (primary profile or first available)
-                    val activeProfile = profiles.find { it.isPrimary } 
-                        ?: profiles.firstOrNull()
-                    
+            val profiles = repository.getAvailableProfiles()
+            profiles.recoverCatching { repository.getProfilesFromUser().getOrThrow() }
+                .onSuccess {
                     _uiState.value = _uiState.value.copy(
-                        profiles = profiles,
-                        activeProfile = activeProfile,
+                        profiles = it,
+                        activeProfile = it.primary(),
                         isLoading = false
                     )
                 }
-                .onFailure { error ->
-                    // Fallback: Try to get profiles from user object
-                    repository.getProfilesFromUser(context)
-                        .onSuccess { profiles ->
-                            val activeProfile = profiles.find { it.isPrimary } 
-                                ?: profiles.firstOrNull()
-                            
-                            _uiState.value = _uiState.value.copy(
-                                profiles = profiles,
-                                activeProfile = activeProfile,
-                                isLoading = false
-                            )
-                        }
-                        .onFailure { fallbackError ->
-                            _uiState.value = _uiState.value.copy(
-                                isLoading = false,
-                                error = error.message ?: "Failed to load profiles"
-                            )
-                        }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = profiles.exceptionOrNull()?.message ?: "Failed to load profiles"
+                    )
                 }
         }
     }
@@ -98,97 +68,42 @@ class ProfileViewModel(context: Context) : ViewModel() {
     /**
      * Switch to a different profile/role
      * 
-     * Implementation follows web frontend pattern:
-     * 1. Optimistic UI update (instant feedback)
-     * 2. API call in background
-     * 3. Update with server response
-     * 4. Error handling with revert option
+     * The profile is shown as active at once, and the old one again if the server refuses
+     * (see [ProfileUiState.error]). The session and the permissions change with it.
      * 
-     * @param profileId The profile ID to switch to
-     * @param onSuccess Callback with updated user data
-     * @param onError Callback with error message
+     * @param onSuccess Called when the new profile is in use
      */
-    fun switchProfile(
-        profileId: Int, 
-        onSuccess: (User) -> Unit, 
-        onError: (String) -> Unit
-    ) {
+    fun switchProfile(profileId: Int, onSuccess: () -> Unit) {
         viewModelScope.launch {
-            // Store previous state for potential revert
             val previousState = _uiState.value
+            _uiState.value = previousState.copy(
+                activeProfile = previousState.profiles.find { it.id == profileId } ?: previousState.activeProfile,
+                isSwitching = true,
+                error = null
+            )
             
-            // STEP 1: Optimistic Update (Instant UI feedback - matching web implementation)
-            val selectedProfile = _uiState.value.profiles.find { it.id == profileId }
-            if (selectedProfile != null) {
-                // Immediately update UI state before API call
-                _uiState.value = _uiState.value.copy(
-                    activeProfile = selectedProfile,
-                    isSwitching = true,
-                    error = null
-                )
-            } else {
-                // No optimistic update if profile not found
-                _uiState.value = _uiState.value.copy(
-                    isSwitching = true,
-                    error = null
-                )
-            }
-            
-            // STEP 2: Make API call in background
             repository.switchProfile(profileId)
                 .onSuccess { user ->
-                    // STEP 3: Update with server response
-                    // Refresh profiles list from updated user data
-                    val updatedProfiles = user.profiles ?: emptyList()
+                    val profiles = user.profiles.orEmpty()
+                    val activeProfile = profiles.find { it.id == profileId } ?: profiles.primary()
+                    if (activeProfile != null) {
+                        UserSession.start(user, activeProfile)
+                        PermissionInitializer.initialize(fallback = activeProfile)
+                    }
                     
-                    // Get the new active profile (should be primary after switch)
-                    val newActiveProfile = user.primaryProfile 
-                        ?: updatedProfiles.find { it.id == profileId }
-                        ?: updatedProfiles.find { it.isPrimary }
-                        ?: updatedProfiles.firstOrNull()
-                    
-                    // Update state with server-confirmed data
                     _uiState.value = _uiState.value.copy(
-                        profiles = updatedProfiles,
-                        activeProfile = newActiveProfile,
+                        profiles = profiles,
+                        activeProfile = activeProfile,
                         isSwitching = false,
                         error = null
                     )
-                    
-                    // Refresh permissions for the new profile
-                    try {
-                        val permissionRepo = PermissionRepository.getInstance()
-                        val profileResult = permissionRepo.getCurrentProfile()
-                        profileResult.fold(
-                            onSuccess = { profileWithPerms ->
-                                val permissions = profileWithPerms.permissions ?: emptyList()
-                                PermissionManager.initialize(profileWithPerms, permissions)
-                                Log.d("ProfileViewModel", "Permissions refreshed after profile switch: ${permissions.size} permissions")
-                            },
-                            onFailure = { error ->
-                                // Fallback: Use profile from switch response
-                                newActiveProfile?.let { profile ->
-                                    PermissionManager.initialize(profile, profile.permissions)
-                                    Log.w("ProfileViewModel", "Failed to fetch fresh permissions, using profile permissions: ${error.message}")
-                                }
-                            }
-                        )
-                    } catch (e: Exception) {
-                        Log.w("ProfileViewModel", "Error refreshing permissions: ${e.message}")
-                    }
-                    
-                    // Trigger success callback
-                    onSuccess(user)
+                    onSuccess()
                 }
                 .onFailure { error ->
-                    // STEP 4: Error handling - Revert optimistic update
                     _uiState.value = previousState.copy(
                         isSwitching = false,
                         error = error.message ?: "Failed to switch profile"
                     )
-                    
-                    // Trigger error callback
-                    onError(error.message ?: "Failed to switch profile")
                 }
         }
     }
@@ -205,7 +120,7 @@ class ProfileViewModel(context: Context) : ViewModel() {
      */
     fun getEmployeeProfiles(): List<UserProfile> {
         return _uiState.value.profiles.filter { 
-            it.profileType == "employee" && (it.organization != null || it.organizationId != null)
+            it.profileType == "employee" && it.organization != null
         }
     }
 

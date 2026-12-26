@@ -58,7 +58,7 @@ interface LeadApiService {
     @PATCH("leads/{id}/")
     suspend fun patchLead(
         @Path("id") id: Int,
-        @Body updates: Map<String, Any>
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
     ): Lead
     
     /**
@@ -73,7 +73,7 @@ interface LeadApiService {
      * POST /api/leads/{id}/convert/
      */
     @POST("leads/{id}/convert/")
-    suspend fun convertLead(@Path("id") id: Int): Lead
+    suspend fun convertLead(@Path("id") id: Int): LeadResponse
     
     /**
      * Assign lead to employee
@@ -82,8 +82,8 @@ interface LeadApiService {
     @POST("leads/{id}/assign/")
     suspend fun assignLead(
         @Path("id") id: Int,
-        @Body body: Map<String, Int> // {"employee_id": 123}
-    ): Lead
+        @Body body: Map<String, Int> // {"assigned_to": 123}
+    ): LeadResponse
     
     /**
      * Move lead to different stage
@@ -93,21 +93,21 @@ interface LeadApiService {
     suspend fun moveLeadStage(
         @Path("id") id: Int,
         @Body body: Map<String, @JvmSuppressWildcards Any> // {"stage_id": 123, "notes": "..."}
-    ): Lead
+    ): LeadResponse
     
     /**
      * Qualify lead
      * POST /api/leads/{id}/qualify/
      */
     @POST("leads/{id}/qualify/")
-    suspend fun qualifyLead(@Path("id") id: Int): Lead
+    suspend fun qualifyLead(@Path("id") id: Int): LeadResponse
     
     /**
      * Disqualify lead
      * POST /api/leads/{id}/disqualify/
      */
     @POST("leads/{id}/disqualify/")
-    suspend fun disqualifyLead(@Path("id") id: Int): Lead
+    suspend fun disqualifyLead(@Path("id") id: Int): LeadResponse
     
     /**
      * Update lead score
@@ -116,8 +116,8 @@ interface LeadApiService {
     @POST("leads/{id}/update_score/")
     suspend fun updateLeadScore(
         @Path("id") id: Int,
-        @Body body: Map<String, Any> // {"score": 75, "reason": "..."}
-    ): Lead
+        @Body body: Map<String, @JvmSuppressWildcards Any> // {"score": 75, "reason": "..."}
+    ): LeadResponse
     
     /**
      * Convert lead to deal
@@ -126,8 +126,8 @@ interface LeadApiService {
     @POST("leads/{id}/convert_to_deal/")
     suspend fun convertLeadToDeal(
         @Path("id") id: Int,
-        @Body body: Map<String, Any> // {"stage_key": "qualified", "stage_id": 1}
-    ): Lead
+        @Body body: Map<String, @JvmSuppressWildcards Any> // {"stage_key": "qualified", "stage_id": 1}
+    ): LeadResponse
     
     /**
      * Get lead statistics

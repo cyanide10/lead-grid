@@ -61,8 +61,8 @@ export const customerStatusValidator = z.enum(['active', 'inactive', 'prospect',
 export const leadStatusValidator = z.enum(['new', 'contacted', 'qualified', 'unqualified', 'converted', 'lost']);
 export const dealStageValidator = z.enum(['lead', 'qualified', 'proposal', 'negotiation', 'won', 'lost']);
 export const issueStatusValidator = z.enum(['open', 'in_progress', 'resolved', 'closed', 'reopened']);
-export const issuePriorityValidator = z.enum(['low', 'medium', 'high', 'critical']);
-export const orderStatusValidator = z.enum(['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']);
+export const issuePriorityValidator = z.enum(['low', 'medium', 'high', 'urgent']);
+export const orderStatusValidator = z.enum(['draft', 'pending', 'approved', 'in_progress', 'completed', 'cancelled']);
 
 // Notes/Description validator
 export const notesValidator = z

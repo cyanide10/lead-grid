@@ -2,7 +2,7 @@ package too.good.crm.data.api
 
 import retrofit2.Response
 import retrofit2.http.*
-import too.good.crm.data.models.*
+import too.good.crm.data.model.*
 
 /**
  * Video API Service for 8x8 Video (Jitsi) Integration
@@ -17,7 +17,7 @@ interface VideoApiService {
     @POST("jitsi-calls/initiate_call/")
     suspend fun initiateCall(
         @Body request: InitiateCallRequest
-    ): Response<InitiateCallResponse>
+    ): InitiateCallResponse
     
     /**
      * Initiate a call by email
@@ -26,41 +26,23 @@ interface VideoApiService {
     @POST("jitsi-calls/initiate_call_by_email/")
     suspend fun initiateCallByEmail(
         @Body request: InitiateCallByEmailRequest
-    ): Response<InitiateCallResponse>
+    ): InitiateCallResponse
     
     /**
-     * Answer an incoming call
+     * Answer, reject or end a call
      * POST /api/jitsi-calls/{id}/update_status/
      */
     @POST("jitsi-calls/{id}/update_status/")
-    suspend fun answerCall(
+    suspend fun updateCallStatus(
         @Path("id") callId: Int,
         @Body request: UpdateCallStatusRequest
-    ): Response<UpdateCallStatusResponse>
-    
-    /**
-     * Reject an incoming call
-     * POST /api/jitsi-calls/{id}/update_status/
-     */
-    @POST("jitsi-calls/{id}/update_status/")
-    suspend fun rejectCall(
-        @Path("id") callId: Int,
-        @Body request: UpdateCallStatusRequest
-    ): Response<UpdateCallStatusResponse>
-    
-    /**
-     * End an active call
-     * POST /api/jitsi-calls/{id}/update_status/
-     */
-    @POST("jitsi-calls/{id}/update_status/")
-    suspend fun endCall(
-        @Path("id") callId: Int,
-        @Body request: UpdateCallStatusRequest
-    ): Response<UpdateCallStatusResponse>
+    ): UpdateCallStatusResponse
     
     /**
      * Get the current user's active or pending call
      * GET /api/jitsi-calls/my_active_call/
+     * 
+     * Without a call the answer is empty, which Retrofit only accepts for a Response.
      */
     @GET("jitsi-calls/my_active_call/")
     suspend fun getMyActiveCall(): Response<VideoCallSession>
@@ -70,21 +52,21 @@ interface VideoApiService {
      * GET /api/jitsi-calls/active_calls/
      */
     @GET("jitsi-calls/active_calls/")
-    suspend fun getActiveCalls(): Response<List<VideoCallSession>>
+    suspend fun getActiveCalls(): List<VideoCallSession>
     
     /**
      * Send heartbeat to mark user as online
      * POST /api/user-presence/heartbeat/
      */
     @POST("user-presence/heartbeat/")
-    suspend fun sendHeartbeat(): Response<SendHeartbeatResponse>
+    suspend fun sendHeartbeat(): SendHeartbeatResponse
     
     /**
      * Get list of online users available for calls
      * GET /api/user-presence/online_users/
      */
     @GET("user-presence/online_users/")
-    suspend fun getOnlineUsers(): Response<GetOnlineUsersResponse>
+    suspend fun getOnlineUsers(): List<OnlineUser>
     
     /**
      * Update user's presence status
@@ -93,5 +75,5 @@ interface VideoApiService {
     @POST("user-presence/update_my_status/")
     suspend fun updatePresenceStatus(
         @Body request: Map<String, String>
-    ): Response<UserPresence>
+    ): UpdatePresenceResponse
 }

@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
-import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.repository.TelegramRepository
 import too.good.crm.ui.theme.DesignTokens
 
@@ -228,22 +228,13 @@ fun TelegramLinkButton(
                                 isLoading = true
                                 errorMessage = null
                                 
-                                when (val result = repository.generateTelegramLink(null)) {
-                                    is NetworkResult.Success -> {
-                                        val code = result.data.auth_code
-                                        if (code != null && code.isNotBlank()) {
-                                            authCode = code
-                                        } else {
-                                            errorMessage = "Failed to generate authentication code"
-                                        }
-                                    }
-                                    is NetworkResult.Error -> {
-                                        errorMessage = result.message ?: "Failed to generate authentication code"
-                                    }
-                                    else -> {
-                                        errorMessage = "An unexpected error occurred"
-                                    }
-                                }
+                                repository.generateTelegramLink(null).fold(
+                                    onSuccess = {
+                                        authCode = it.auth_code?.ifBlank { null }
+                                        if (authCode == null) errorMessage = "Failed to generate authentication code"
+                                    },
+                                    onFailure = { errorMessage = it }
+                                )
                                 isLoading = false
                             }
                         },
@@ -587,9 +578,8 @@ private fun PhoneVerificationDialog(
                         onErrorChanged(null)
                         
                         // Send the user-entered phone number to backend (dynamic)
-                        when (val result = repository.sendVerificationCode(trimmedPhone)) {
-                            is NetworkResult.Success -> {
-                                val data = result.data
+                        repository.sendVerificationCode(trimmedPhone).fold(
+                            onSuccess = { data ->
                                 if (data.success && data.verification_code != null && data.verification_url != null) {
                                     // Backend returns normalized phone number and URL with that phone number
                                     onCodeSent(
@@ -602,14 +592,9 @@ private fun PhoneVerificationDialog(
                                 } else {
                                     onErrorChanged(data.error ?: "Failed to send verification code")
                                 }
-                            }
-                            is NetworkResult.Error -> {
-                                onErrorChanged(result.message ?: "Failed to send verification code")
-                            }
-                            is NetworkResult.Exception -> {
-                                onErrorChanged(result.exception.message ?: "An unexpected error occurred")
-                            }
-                        }
+                            },
+                            onFailure = { onErrorChanged(it) }
+                        )
                         onLoadingChanged(false)
                     }
                 },

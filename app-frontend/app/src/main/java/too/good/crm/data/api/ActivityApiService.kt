@@ -30,6 +30,20 @@ interface ActivityApiService {
     ): ActivitiesListResponse
     
     /**
+     * Get the next 10 scheduled activities
+     * GET /api/activities/upcoming/
+     */
+    @GET("activities/upcoming/")
+    suspend fun getUpcomingActivities(): List<ActivityListItem>
+    
+    /**
+     * Get the scheduled activities whose time is over
+     * GET /api/activities/overdue/
+     */
+    @GET("activities/overdue/")
+    suspend fun getOverdueActivities(): List<ActivityListItem>
+    
+    /**
      * Get single activity
      * GET /api/activities/{id}/
      */
@@ -60,7 +74,7 @@ interface ActivityApiService {
     @PATCH("activities/{id}/")
     suspend fun patchActivity(
         @Path("id") id: Int,
-        @Body updates: Map<String, Any>
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
     ): Activity
     
     /**

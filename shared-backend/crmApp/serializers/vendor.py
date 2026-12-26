@@ -3,8 +3,9 @@ Vendor related serializers
 """
 
 from rest_framework import serializers
-from crmApp.models import Vendor, UserProfile
+from crmApp.models import Employee, User, Vendor
 from .auth import UserSerializer, UserProfileSerializer
+from .mixins import FullAnswerMixin, RelatedIdField
 
 
 class VendorListSerializer(serializers.ModelSerializer):
@@ -39,7 +40,7 @@ class VendorSerializer(serializers.ModelSerializer):
             'address', 'city', 'state', 'zip_code', 'country', 'notes',
             'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'code', 'user_profile', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'organization', 'code', 'user_profile', 'created_at', 'updated_at']
     
     def get_assigned_employee(self, obj):
         if obj.assigned_employee:
@@ -51,10 +52,12 @@ class VendorSerializer(serializers.ModelSerializer):
         return None
 
 
-class VendorCreateSerializer(serializers.ModelSerializer):
+class VendorCreateSerializer(FullAnswerMixin, serializers.ModelSerializer):
     """Serializer for creating vendors"""
-    user_id = serializers.IntegerField(required=False, allow_null=True)
-    assigned_employee_id = serializers.IntegerField(required=False, allow_null=True)
+    answer_serializer = VendorSerializer
+    
+    user_id = RelatedIdField(User, required=False, allow_null=True)
+    assigned_employee_id = RelatedIdField(Employee, required=False, allow_null=True)
     
     class Meta:
         model = Vendor
@@ -67,19 +70,16 @@ class VendorCreateSerializer(serializers.ModelSerializer):
         ]
     
     def create(self, validated_data):
-        """Create vendor and auto-create user profile if user is linked"""
         user_id = validated_data.pop('user_id', None)
         assigned_employee_id = validated_data.pop('assigned_employee_id', None)
         
         vendor = Vendor(**validated_data)
         
         if user_id:
-            from crmApp.models import User
             vendor.user = User.objects.get(id=user_id)
         
         if assigned_employee_id:
-            from crmApp.models import Employee
             vendor.assigned_employee = Employee.objects.get(id=assigned_employee_id)
         
-        vendor.save()  # This will auto-create UserProfile
+        vendor.save()
         return vendor

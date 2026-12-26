@@ -2,206 +2,177 @@
 Authentication and User ViewSets
 """
 
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.authtoken.models import Token
-from django.contrib.auth import login, logout
+import logging
+
+from django.contrib.auth import logout
+from django.db.models import Q
 from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.authtoken.models import Token
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
+from rest_framework.response import Response
 
 from crmApp.models import User, UserProfile
 from crmApp.serializers import (
-    UserSerializer,
-    UserCreateSerializer,
-    UserUpdateSerializer,
-    UserProfileSerializer,
-    UserProfileCreateSerializer,
-    LoginSerializer,
     ChangePasswordSerializer,
+    LoginSerializer,
+    UserCreateSerializer,
+    UserProfileCreateSerializer,
+    UserProfileSerializer,
+    UserProfileUpdateSerializer,
+    UserSerializer,
+    UserUpdateSerializer,
 )
+from crmApp.services.jwt_service import JWTService
+from crmApp.utils.profile_context import owns_organization
+from crmApp.viewsets.mixins import ActionSerializerMixin, QueryFilterMixin
+
+logger = logging.getLogger(__name__)
 
 
-class UserViewSet(viewsets.ModelViewSet):
+def change_own_password(request):
+    """Change the current user's password, and answer the request."""
+    serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
+    serializer.is_valid(raise_exception=True)
+    
+    user = request.user
+    user.set_password(serializer.validated_data['new_password'])
+    user.password_changed_at = timezone.now()
+    user.save()
+    return Response({'message': 'Password changed successfully.'})
+
+
+class UserViewSet(ActionSerializerMixin, QueryFilterMixin, viewsets.ModelViewSet):
     """
     ViewSet for User management.
-    Provides CRUD operations for users.
+    Creating a user is the registration, so it works without signing in.
+    Apart from administrators, everyone only gets at their own account.
     """
     queryset = User.objects.all()
     serializer_class = UserSerializer
+    serializer_classes = {'create': UserCreateSerializer, 'update': UserUpdateSerializer}
     permission_classes = [IsAuthenticated]
     
-    def get_serializer_class(self):
-        if self.action == 'create':
-            return UserCreateSerializer
-        elif self.action in ['update', 'partial_update']:
-            return UserUpdateSerializer
-        return UserSerializer
-    
     def get_permissions(self):
-        if self.action == 'create':
-            return [AllowAny()]
-        return [IsAuthenticated()]
+        return [AllowAny()] if self.action == 'create' else super().get_permissions()
+    
+    def get_queryset(self):
+        users = super().get_queryset()
+        return users if self.request.user.is_administrator else users.filter(id=self.request.user.id)
     
     def create(self, request, *args, **kwargs):
         """Register a new user and return token"""
-        try:
-            serializer = self.get_serializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-            user = serializer.save()
-            
-            # Create token for new user
-            token, created = Token.objects.get_or_create(user=user)
-            
-            return Response({
-                'user': UserSerializer(user).data,
-                'token': token.key,
-                'message': 'Registration successful'
-            }, status=status.HTTP_201_CREATED)
-        except Exception as e:
-            print(f"Registration error: {type(e).__name__}: {str(e)}")
-            if hasattr(e, 'detail'):
-                print(f"Error detail: {e.detail}")
-            import traceback
-            traceback.print_exc()
-            raise
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({
+            'user': UserSerializer(user).data,
+            'token': token.key,
+            'message': 'Registration successful'
+        }, status=status.HTTP_201_CREATED)
     
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'])
     def me(self, request):
         """Get current user profile with all profiles"""
-        serializer = self.get_serializer(request.user)
-        return Response(serializer.data)
+        return Response(self.get_serializer(request.user).data)
     
-    @action(detail=False, methods=['put', 'patch'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['put', 'patch'])
     def update_profile(self, request):
         """Update current user profile"""
-        serializer = UserUpdateSerializer(
-            request.user,
-            data=request.data,
-            partial=True
-        )
+        serializer = UserUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(UserSerializer(request.user).data)
     
-    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['post'])
     def change_password(self, request):
-        """Change current user's password"""
-        serializer = ChangePasswordSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        
-        user = request.user
-        
-        # Check old password
-        if not user.check_password(serializer.validated_data['old_password']):
-            return Response(
-                {'old_password': ['Wrong password.']},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Set new password
-        user.set_password(serializer.validated_data['new_password'])
-        user.save()
-        
-        return Response({
-            'message': 'Password changed successfully.'
-        }, status=status.HTTP_200_OK)
+        """Change current user's password (the same as POST /api/auth/change-password/)"""
+        return change_own_password(request)
     
-    @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=True, methods=['get'])
     def profiles(self, request, pk=None):
         """Get all profiles for a specific user"""
-        user = self.get_object()
-        profiles = user.user_profiles.all()
-        organization_id = request.query_params.get('organization_id')
-        
-        if organization_id:
-            profiles = profiles.filter(organization_id=organization_id)
-        
-        serializer = UserProfileSerializer(profiles, many=True)
-        return Response(serializer.data)
+        profiles = self.apply_filters(self.get_object().user_profiles.all(), {'organization_id': 'organization_id'})
+        return Response(UserProfileSerializer(profiles, many=True).data)
 
 
-class UserProfileViewSet(viewsets.ModelViewSet):
+class UserProfileViewSet(ActionSerializerMixin, QueryFilterMixin, viewsets.ModelViewSet):
     """
     ViewSet for UserProfile management (multi-tenancy).
     Manages user profiles across organizations (vendor, employee, customer).
+    
+    Users see their own profiles, and owners also those in their organization.
+    Only owners can change them. To switch between profiles, there is role_selection.py.
     """
     queryset = UserProfile.objects.all()
     serializer_class = UserProfileSerializer
+    serializer_classes = {'create': UserProfileCreateSerializer, 'update': UserProfileUpdateSerializer}
     permission_classes = [IsAuthenticated]
     
-    def get_serializer_class(self):
-        if self.action == 'create':
-            return UserProfileCreateSerializer
-        return UserProfileSerializer
-    
     def get_queryset(self):
-        """Filter profiles based on user permissions"""
-        queryset = UserProfile.objects.all()
-        
-        # Filter by user
-        user_id = self.request.query_params.get('user_id')
-        if user_id:
-            queryset = queryset.filter(user_id=user_id)
-        
-        # Filter by organization
-        organization_id = self.request.query_params.get('organization_id')
-        if organization_id:
-            queryset = queryset.filter(organization_id=organization_id)
-        
-        # Filter by profile type
-        profile_type = self.request.query_params.get('profile_type')
-        if profile_type:
-            queryset = queryset.filter(profile_type=profile_type)
-        
-        # Filter by status
-        status_filter = self.request.query_params.get('status')
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-        
-        return queryset
+        profiles = UserProfile.objects.select_related('user', 'organization')
+        user = self.request.user
+        if not user.is_administrator:
+            ownerships = user.user_organizations.filter(is_owner=True, is_active=True)
+            profiles = profiles.filter(Q(user=user) | Q(organization_id__in=ownerships.values('organization_id')))
+        return self.apply_filters(profiles, {
+            'user_id': 'user_id',
+            'organization_id': 'organization_id',
+            'profile_type': 'profile_type',
+            'status': 'status',
+        })
     
-    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def _check_owner(self, organization_id):
+        user = self.request.user
+        if not user.is_administrator and not owns_organization(user, organization_id):
+            raise PermissionDenied('Only organization owners can manage profiles.')
+    
+    def check_object_permissions(self, request, obj):
+        super().check_object_permissions(request, obj)
+        if request.method not in SAFE_METHODS:
+            self._check_owner(obj.organization_id)
+    
+    def perform_create(self, serializer):
+        """Users can only add profiles for themselves. A vendor profile gives all rights in its organization."""
+        profile = serializer.validated_data
+        if not self.request.user.is_administrator and profile['user'] != self.request.user:
+            raise PermissionDenied('You can only create profiles for yourself.')
+        if profile.get('organization'):
+            self._check_owner(profile['organization'].id)
+        serializer.save()
+    
+    def _respond(self, message, profile):
+        return Response({'message': message, 'profile': UserProfileSerializer(profile).data})
+    
+    @action(detail=True, methods=['post'])
     def activate(self, request, pk=None):
         """Activate a user profile"""
         profile = self.get_object()
         profile.activate()
-        return Response({
-            'message': 'Profile activated successfully.',
-            'profile': UserProfileSerializer(profile).data
-        })
+        return self._respond('Profile activated successfully.', profile)
     
-    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
         """Deactivate a user profile"""
         profile = self.get_object()
         profile.deactivate()
-        return Response({
-            'message': 'Profile deactivated successfully.',
-            'profile': UserProfileSerializer(profile).data
-        })
+        return self._respond('Profile deactivated successfully.', profile)
     
-    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=True, methods=['post'])
     def suspend(self, request, pk=None):
         """Suspend a user profile"""
         profile = self.get_object()
         profile.suspend()
-        return Response({
-            'message': 'Profile suspended successfully.',
-            'profile': UserProfileSerializer(profile).data
-        })
+        return self._respond('Profile suspended successfully.', profile)
     
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'])
     def my_profiles(self, request):
         """Get all profiles for the current authenticated user"""
-        profiles = request.user.user_profiles.all()
-        organization_id = request.query_params.get('organization_id')
-        
-        if organization_id:
-            profiles = profiles.filter(organization_id=organization_id)
-        
-        serializer = UserProfileSerializer(profiles, many=True)
-        return Response(serializer.data)
+        profiles = self.apply_filters(request.user.user_profiles.all(), {'organization_id': 'organization_id'})
+        return Response(UserProfileSerializer(profiles, many=True).data)
 
 
 class LoginViewSet(viewsets.ViewSet):
@@ -221,34 +192,18 @@ class LoginViewSet(viewsets.ViewSet):
         - refresh: JWT refresh token (valid 7 days)
         - user: User information
         - token_type: 'Bearer'
-        - legacy_token: Old Token for backward compatibility
+        - token, legacy_token: The same permanent token, under the names that
+          the Android app and the web app use
         """
-        import logging
-        logger = logging.getLogger(__name__)
-        
-        # Log request data for debugging
-        logger.info(f"Login request received: {request.data}")
-        
         serializer = LoginSerializer(data=request.data, context={'request': request})
-        
-        if not serializer.is_valid():
-            logger.warning(f"Login validation failed: {serializer.errors}")
-        
         serializer.is_valid(raise_exception=True)
-        
         user = serializer.validated_data['user']
         
-        # Update last login
         user.last_login_at = timezone.now()
         user.save(update_fields=['last_login_at'])
         
-        # Generate JWT tokens with RBAC claims
-        from crmApp.services.jwt_service import JWTService
         tokens = JWTService.generate_tokens_for_user(user)
-        
-        # Keep legacy token for backward compatibility (optional)
-        legacy_token, created = Token.objects.get_or_create(user=user)
-        
+        legacy_token, _ = Token.objects.get_or_create(user=user)
         logger.info(f"Login successful for user: {user.email}")
         
         return Response({
@@ -258,8 +213,8 @@ class LoginViewSet(viewsets.ViewSet):
             'token_type': 'Bearer',
             'access_expires_in': tokens['access_expires_in'],
             'refresh_expires_in': tokens['refresh_expires_in'],
-            'token': legacy_token.key,  # Mobile app compatibility
-            'legacy_token': legacy_token.key,  # Web frontend compatibility
+            'token': legacy_token.key,
+            'legacy_token': legacy_token.key,
             'message': 'Login successful'
         })
 
@@ -272,15 +227,12 @@ class LogoutViewSet(viewsets.ViewSet):
     
     def create(self, request):
         """
-        Logout endpoint - deletes auth token
+        Logout endpoint - deletes the permanent token, on all of the user's devices.
+        JWTs can't be deleted. They stay valid until they expire.
         """
-        try:
-            # Delete the user's token
-            request.user.auth_token.delete()
-            logout(request)
-            return Response({'message': 'Successfully logged out.'}, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        Token.objects.filter(user=request.user).delete()
+        logout(request)
+        return Response({'message': 'Successfully logged out.'})
 
 
 class ChangePasswordViewSet(viewsets.ViewSet):
@@ -291,24 +243,5 @@ class ChangePasswordViewSet(viewsets.ViewSet):
     serializer_class = ChangePasswordSerializer
     
     def create(self, request):
-        """
-        Change password endpoint
-        """
-        serializer = ChangePasswordSerializer(
-            data=request.data,
-            context={'request': request}
-        )
-        serializer.is_valid(raise_exception=True)
-        
-        # Set new password
-        user = request.user
-        user.set_password(serializer.validated_data['new_password'])
-        user.password_changed_at = timezone.now()
-        user.save()
-        
-        return Response({
-            'message': 'Password changed successfully.'
-        }, status=status.HTTP_200_OK)
-
-
-# RefreshTokenViewSet removed - using simple Token authentication instead
+        """Change password endpoint"""
+        return change_own_password(request)

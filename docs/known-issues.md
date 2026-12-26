@@ -1,6 +1,6 @@
 # Known issues
 
-What is broken or risky today, as a starting point for the rework. Checked on 2026-12-26 at commit `3b5600e`.
+What is broken or risky today, as a starting point for the rework. Checked on 2026-12-27, after the refactoring that followed commit `7f8780e`.
 
 - **Tested** means it was reproduced by running the code.
 - **Code** means it was found by reading the code and hasn't been reproduced.
@@ -9,68 +9,81 @@ Delete an entry when you fix it.
 
 ## Suggested order
 
-1. Make the project installable and buildable: [1](#1-backend-dependencies-cant-be-installed), [2](#2-the-web-build-fails), [3](#3-migrations-arent-committed).
-2. Close the [security gaps](#security). Do this first if the app is reachable from the internet.
-3. Fix [permissions for leads and deals](#4-employees-cant-change-leads-or-deals), then the rest of the features.
-4. Remove the [duplicate and unused code](#code-to-remove) before adding anything new.
-5. Add tests as you go. There are none today.
+1. Replace the [committed secrets](#secrets-and-tokens) and turn off `DEBUG`. Do this before the app is reachable from the internet.
+2. [Commit the migrations](#1-migrations-arent-committed).
+3. Fix [permissions for leads and deals](#2-employees-cant-change-leads-or-deals).
+4. Replace the [invented data](#4-pages-with-invented-data) while reworking those screens.
+5. Remove the [duplicate and unused code](#code-to-remove) before adding anything new.
 
-## Setup and build
+## Setup and features
 
-### 1. Backend dependencies can't be installed
-
-**Tested.** `pip install -r requirements.txt` stops with a version conflict: `django-mcp==0.3.1` needs `mcp~=1.9.2`, but `mcp==1.22.0` is pinned. The app only uses `django-mcp` if it's installed, so removing that line fixes it.
-
-The file is also saved as UTF-16, which some tools can't read, and it lists every indirect dependency. Save it as UTF-8 and keep only direct ones.
-
-### 2. The web build fails
-
-**Tested.** `npm run build` stops at `features/issues/pages/ClientIssuesPage.tsx`, line 9, because of a misplaced quote: `'../hooks'/useIssues'`.
-
-Fixing the quote reveals 183 type errors in 78 files, so plan for a round of type fixes. `npx vite build` works because it skips type checking.
-
-### 3. Migrations aren't committed
+### 1. Migrations aren't committed
 
 **Tested.** `shared-backend/.gitignore` ignores `migrations/`, so every developer generates their own and databases can't be upgraded safely. Remove that line, run `makemigrations crmApp`, and commit the result.
 
-## Features
-
-### 4. Employees can't change leads or deals
+### 2. Employees can't change leads or deals
 
 **Tested.** An employee whose role has every available permission still gets `403` when creating, editing or moving a lead or deal.
 
-The endpoints check for `lead` and `deal` permissions, but `_create_default_permissions` in `serializers/organization.py` doesn't create them. Vendors aren't affected, because owners skip the check. The web app also opens the sales page based on the `order` permission instead.
+The endpoints check for `lead` and `deal` permissions, but the default permissions in `services/rbac_service.py` don't include them. Vendors aren't affected, because owners skip the check. The web app also opens the sales page based on the `order` permission instead.
 
 Add `lead` and `deal` to the default permissions, add them to existing organizations, and guard `/sales` with them.
 
-### 5. All analytics endpoints fail
-
-**Tested.** Every `/api/analytics/` endpoint returns `500`. `viewsets/analytics.py` calls `RBACService(request.user).get_accessible_organizations()`, but the class takes no arguments and has no such method.
-
-### 6. Links to missing pages
-
-**Code.** Nine links in live pages go to `/deals`, which has no route, so users land on the "not found" page, for example after leaving a deal. They should go to `/sales`. They are in `DealDetailPage.tsx`, `EditDealPage.tsx`, `CustomerDetailPage.tsx` (all under `features/`) and `components/dashboard/WelcomeBanner.tsx`. Unused copies contain 47 more.
-
-The client payments page is imported in `App.tsx` but has no route either.
-
-### 7. Editing part of a lead fails
-
-**Tested.** `PATCH /api/leads/{id}/` returns `400` unless `email` is included.
-
-### 8. Saved AI conversations can't be opened
-
-**Tested.** `GET /api/gemini/conversations/{id}/` returns `405`. Viewing and deleting are two actions on the same address, and only one is reachable. Combine them into one.
-
-### 9. Sample data doesn't work as is
+### 3. Sample data doesn't work as is
 
 **Tested.**
 
 - `seed_data` creates no user profiles, so lists are empty until you run `ensure_all_profiles --fix-orgs`. That in turn makes every user an owner, which hides permission bugs.
 - `seed_database.py` creates no vendor profiles and uses plural permission names (`customers`), which nothing checks.
 
-Replace both with one command that creates a vendor, an employee with a limited role, and a customer.
+Replace both with one command that creates a vendor, an employee with a limited role, and a customer. `tests/base.py` shows how.
 
-### 10. From the project's to-do list
+### 4. Pages with invented data
+
+**Code.** These look finished but don't show real data:
+
+| Where | What is invented |
+|---|---|
+| Web `/client/dashboard` | All numbers, vendors and orders |
+| Web `/client/orders/:id` | The same sample order for every ID |
+| Web `/client/vendors` | Categories, order counts and ratings |
+| Web `/employee/dashboard`, `/employee/tasks` | The task lists |
+| Web dashboards | Trends such as "+12%" |
+| Android `MyOrdersScreen` | All orders |
+
+### 5. Smaller problems
+
+**Sales**
+
+- Moving a deal to "Closed Lost" doesn't mark it as lost, and marking it as won or lost doesn't move it to another stage. (Tested)
+- A lead stays "converted" after it leaves "Closed Won". Changing its stage with `PATCH` instead of `move_stage` doesn't convert it at all. (Tested)
+- `move_stage` puts a lead in the first stage if the requested one doesn't exist. (Tested)
+- `reorder_stages` returns `500`. (Tested)
+- The web and Android sales boards have five fixed columns. Leads and deals in other stages, and lost ones, aren't shown. (Code)
+- The sales page counts a won lead and the deal made from it both as revenue. (Code)
+- `GET /api/leads/{id}/activities/` is always empty. (Tested)
+- Converting a lead without an email address gives the customer a made-up one, `name@example.com`. (Code)
+
+**Other API problems**
+
+- `sync_to_linear` returns `500` without a Linear key. (Tested)
+- A call that has already ended can still be rejected. (Tested)
+- Reopening a deal sets its status to `active`, but moving it out of "Closed Won" sets it to `open`. (Code)
+- Employees invited through the assistant or MCP get a random password that nobody sees. (Code)
+- The default password rules accept `123456`. The stricter ones are commented out in `crmAdmin/settings.py`. (Tested)
+
+**Web**
+
+- The phone verification page needs `window.Telegram.WebApp`, which is only there inside Telegram. (Code)
+- A new conversation shows "Unknown User" until the first message is sent. (Code)
+- Editing a customer requires a last name. So does the Android app. (Code)
+
+**Android**
+
+- "Next action" of a deal and the email and Telegram fields of an activity can be filled in, but the server has no such fields, so they are lost. (Code)
+- Every screen creates its view model with `remember { ... }` instead of `viewModel()`, so requests keep running after leaving it, and rotating the device loads everything again. (Code)
+
+### 6. From the project's to-do list
 
 These were in a personal note in the repository, without details:
 
@@ -78,39 +91,71 @@ These were in a personal note in the repository, without details:
 - Make the chat input responsive
 - Sales pipeline
 
-[Issue 4](#4-employees-cant-change-leads-or-deals) probably explains part of the pipeline item.
-
 ## Security
+
+### Who can see and do what
+
+The API now checks who may change what: see [Auth and permissions](architecture/auth-and-permissions.md#who-can-do-what). These points are left, because they depend on how the product should work:
+
+- **Employees can read everything** in their organization, even without a role. Only changes need a permission. (Tested)
+- **Customers are shared by email address.** When an organization enters a customer whose email address is known, it is linked to that customer. It then sees and can edit the same record, including the notes, credit limit and payment terms of the other organizations. (Tested)
+- **Employees who may edit or invite others can give them any role**, even one that allows more than their own. (Tested)
+- Every user can call every other one by ID or email address, whatever their organization. (Tested)
+- Employees who left before 2026-12-27 can still read their old organization's data, until their record is saved again. This saves them all (Code):
+
+  ```powershell
+  python manage.py shell -c "from crmApp.models import Employee; [e.save() for e in Employee.objects.filter(status__in=Employee.LEFT_STATUSES)]"
+  ```
+
+### Secrets and tokens
 
 | Issue | Found by | Where |
 |---|---|---|
 | Pusher key and secret are committed. Replace them; they stay in git history | Code | `crmAdmin/settings.py` |
 | `SECRET_KEY` is committed. It signs login tokens, so anyone with it can sign in as any user | Code | `crmAdmin/settings.py` |
 | `DEBUG` is always on, which shows internal details in errors and allows any host | Code | `crmAdmin/settings.py` |
-| The call WebSocket accepts connections without login, for any user ID | Tested | `consumers/video_call_consumer.py` |
-| Anyone can change the Telegram webhook | Tested: no login needed | `viewsets/telegram.py` |
-| The Telegram webhook doesn't check its secret, so messages can be faked | Code | `viewsets/telegram.py` |
-| The Linear webhook accepts anything if no secret is set | Code | `views/linear_webhook.py` |
-| Tokens are kept in `localStorage`, where injected scripts can read them | Code | `lib/apiClient.ts` |
-| The Android app logs full requests, including passwords | Code | `data/api/ApiClient.kt` |
+| `send-verification-code` returns the code in its answer, so it doesn't prove who owns the phone number | Tested | `viewsets/phone_verification.py` |
+| Old server logs contain passwords in plain text: until this refactoring, every login was logged. Delete them | Code | Log files |
+| Tokens are kept in `localStorage`, where injected scripts can read them | Code | `lib/session.ts` |
 | Two legacy login tokens were committed in `test_call.py`, now deleted but still in git history. Revoke them if that database is still in use | Code | git history |
 
 ## Code to remove
 
-None of this is used. It was kept so that the clean-up didn't change application code.
+None of this is used. The refactoring didn't touch it, apart from small changes that keep it compiling.
 
 **Backend, in `shared-backend/crmApp/`**
 
-- `mixins.py`, `validators.py`, `error_handler.py`, `permissions_helper.py`, `constants.py`, `decorators/`
+- `mixins.py`, `validators.py`, `error_handler.py`, `permissions_helper.py`, `constants.py`, `tests.py`, `decorators/`, `utils/decorators.py`
 - `utils.py`, which Python never loads because the `utils/` package has the same name
 - `viewsets/base.py`, which imports a file that doesn't exist (`crmApp/permissions.py`)
-- `services/mcp_proxy.py`
+- `viewsets/mixins/audit_mixin.py`, `viewsets/mixins/linear_sync_mixin.py`
+- `services/mcp_proxy.py`, `customer_service.py`, `lead_service.py`, `deal_service.py`, `auth_service.py`
+- `serializers/call.py`
 - The one-time commands listed under [Management commands](architecture/backend.md#management-commands)
 
-**Web**
+**Web, in `web-frontend/src/`**
 
-- 132 of 420 source files can't be reached from `main.tsx`. Most are duplicate pages in `pages/` and `features/`.
-- `/debug/permissions` is available to all vendors and employees.
+137 of 431 source files can't be reached from `main.tsx`. Most are copies of pages and components that exist elsewhere. These have code that exists nowhere else, so look at them first:
+
+- `services/mockData.ts`, `utils/testCRUD.ts`, `config/index.ts`
+- `theme/tokens.ts`, `semanticTokens.ts`, `utils.ts`, `index.ts`
+- `components/`: `profile/ProfileSwitcher.tsx`, `organization/OrganizationSwitcher.tsx`, `dashboard/PermissionSidebar.tsx`, `common/BulkActions.tsx`, `ui/color-mode.tsx`, `ui/radio.tsx`
+- `features/messages/components/`: `SimpleVoiceChat.tsx`, `GeminiChatWindow.tsx`
+- `hooks/usePusherVideoCall.ts`, `hooks/usePermissions.ts`
+- The sales, leads and deals pages for employees in `pages/employee/` and `features/employees/`, and `pages/vendor/SalesPage.tsx`
+
+Some service functions that no page uses call addresses the backend doesn't have: `close` in `issue.service.ts`, order items in `order.service.ts`, `confirm`, `refund` and `markFailed` in `payment.service.ts`, and `reorderStages`, `bulkUpdate` and `exportDeals` in `deal.service.ts`.
+
+`/debug/permissions` is available to all vendors and employees.
+
+**Android, in `app/src/main/java/too/good/crm/`**
+
+26 of 160 source files aren't used:
+
+- `UserSession.kt`, `ui/components/PrimaryButton.kt`, `ui/components/SecondaryButton.kt`: only a comment that the code has moved
+- `features/`: `activities/Activity.kt`, `client/issues/Issue.kt`, `client/issues/IssuesScreen.kt`, `dashboard/ResponsiveDashboardScreen.kt`, `deals/CreateDealDialog.kt`, `deals/Deal.kt`, `employees/InviteEmployeeDialog.kt`, `issues/CreateIssueDialog.kt`, `leads/CreateLeadDialog.kt`, `messaging/viewmodel/MessagingViewModel.kt`, `sales/SalesScreen.kt`, `sales/SalesViewModel.kt`, `settings/SettingsScreenNew.kt`
+- `ui/components/`: `AppTopBar.kt`, `DialogComponents.kt`, `ErrorComponents.kt`, `LoadingComponents.kt`, `RoleSwitcher.kt`, `StyledTextField.kt`
+- `ui/navigation/Navigation.kt`, `ui/theme/Shape.kt`, `ui/theme/Theme.kt`, `ui/theme/Type.kt`
 
 ## Design problems worth solving
 

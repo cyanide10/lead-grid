@@ -65,12 +65,10 @@ const ClientRaiseIssueModal = ({
   useEffect(() => {
     if (isOpen && user) {
       setLoadingOrgs(true);
-      console.log('📋 Fetching all organizations from database for user:', user.email);
       
       // Fetch all organizations from the API
       organizationService.getAllOrganizations()
         .then((orgs) => {
-          console.log('✅ Fetched all organizations:', orgs);
           const orgList = orgs.map(org => ({
             id: org.id,
             name: org.name || `Organization #${org.id}`
@@ -166,14 +164,9 @@ const ClientRaiseIssueModal = ({
   };
 
   const handleSubmit = () => {
-    console.log('🚀 Submitting issue:', formData);
-    console.log('👤 User organization ID:', userOrganizationId);
     
     if (validate()) {
-      console.log('✅ Validation passed, calling onSubmit...');
       onSubmit(formData);
-    } else {
-      console.log('❌ Validation failed:', errors);
     }
   };
 
@@ -246,7 +239,7 @@ const ClientRaiseIssueModal = ({
                     { value: 'low', label: 'Low' },
                     { value: 'medium', label: 'Medium' },
                     { value: 'high', label: 'High' },
-                    { value: 'critical', label: 'Critical' },
+                    { value: 'urgent', label: 'Urgent' },
                   ]}
                 />
               </Field>

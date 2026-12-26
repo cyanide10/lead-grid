@@ -1,318 +1,132 @@
 /**
- * Lead Mutation Hooks using React Query
- * Provides reusable mutations for lead operations with automatic cache management
- * 
+ * Mutations for leads. They tell the user how it went and reload the leads.
+ *
  * Usage:
  * const createLead = useCreateLead();
  * createLead.mutate({ name: 'John Doe', email: 'john@example.com', ... });
  */
-
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNotifyingMutation } from '@/hooks/useNotifyingMutation';
 import { leadService } from '../services/lead.service';
-import { toaster } from '@/components/ui/toaster';
+import { leadKeys } from './useLeads';
 import type { CreateLeadData, UpdateLeadData } from '@/types';
+import type { ConvertLeadData, Lead } from '@/types/lead.types';
 
-/**
- * Create Lead Mutation
- * Automatically invalidates lead list cache on success
- */
-export function useCreateLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
+type LeadId = string | number;
+
+const LEAD_QUERIES = [leadKeys.all];
+
+const nameOf = (lead: Lead) => lead.name || lead.organization_name;
+
+export const useCreateLead = () =>
+  useNotifyingMutation({
     mutationFn: (data: CreateLeadData) => leadService.createLead(data),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead created',
-        description: `Lead "${data.name || data.organization_name}" has been created successfully.`,
-        type: 'success',
-      });
-      
-      // Invalidate and refetch lead list and stats
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
+    success: (lead) => ({
+      title: 'Lead created',
+      description: `Lead "${nameOf(lead)}" has been created successfully.`,
+    }),
+    failure: {
+      title: 'Error creating lead',
+      description: 'Failed to create lead. Please try again.',
+      forbidden:
+        'You do not have permission to create leads. Please contact your administrator to grant you the "lead:create" permission.',
     },
-    onError: (error: any) => {
-      // Extract specific backend validation errors
-      const errorMessage = 
-        error.response?.data?.email?.[0] ||
-        error.response?.data?.phone?.[0] ||
-        error.response?.data?.name?.[0] ||
-        error.response?.data?.organization_name?.[0] ||
-        error.response?.data?.lead_score?.[0] ||
-        error.response?.data?.estimated_value?.[0] ||
-        error.response?.data?.non_field_errors?.[0] ||
-        'Failed to create lead. Please try again.';
-      
-      toaster.create({
-        title: 'Error creating lead',
-        description: errorMessage,
-        type: 'error',
-      });
-    },
+    invalidates: LEAD_QUERIES,
   });
-}
 
-/**
- * Update Lead Mutation
- * Automatically invalidates both list and detail cache on success
- */
-export function useUpdateLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string | number; data: UpdateLeadData }) =>
-      leadService.updateLead(id, data),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead updated',
-        description: `Lead "${data.name || data.organization_name}" has been updated successfully.`,
-        type: 'success',
-      });
-      
-      // Invalidate both list and detail
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      const errorMessage = 
-        error.response?.data?.email?.[0] ||
-        error.response?.data?.phone?.[0] ||
-        error.response?.data?.lead_score?.[0] ||
-        error.response?.data?.estimated_value?.[0] ||
-        error.response?.data?.non_field_errors?.[0] ||
-        'Failed to update lead. Please try again.';
-      
-      toaster.create({
-        title: 'Error updating lead',
-        description: errorMessage,
-        type: 'error',
-      });
-    },
+export const useUpdateLead = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, data }: { id: LeadId; data: UpdateLeadData }) => leadService.updateLead(id, data),
+    success: (lead) => ({
+      title: 'Lead updated',
+      description: `Lead "${nameOf(lead)}" has been updated successfully.`,
+    }),
+    failure: { title: 'Error updating lead', description: 'Failed to update lead. Please try again.' },
+    invalidates: LEAD_QUERIES,
   });
-}
 
-/**
- * Delete Lead Mutation
- * Automatically removes lead from cache on success
- */
-export function useDeleteLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: (id: string | number) => leadService.deleteLead(id),
-    onSuccess: (_, id) => {
-      toaster.create({
-        title: 'Lead deleted',
-        description: 'Lead has been deleted successfully.',
-        type: 'success',
-      });
-      
-      // Invalidate all lead queries (list, detail, stats)
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.removeQueries({ queryKey: ['lead', id] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-      // Force refetch all lead queries to ensure UI updates immediately
-      queryClient.refetchQueries({ queryKey: ['leads'], exact: false });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error deleting lead',
-        description: error.response?.data?.detail || 'Failed to delete lead. Please try again.',
-        type: 'error',
-      });
-    },
+export const useDeleteLead = () =>
+  useNotifyingMutation({
+    mutationFn: (id: LeadId) => leadService.deleteLead(id),
+    success: { title: 'Lead deleted', description: 'Lead has been deleted successfully.' },
+    failure: { title: 'Error deleting lead', description: 'Failed to delete lead. Please try again.' },
+    invalidates: LEAD_QUERIES,
+    removes: (id) => [leadKeys.detail(id)],
   });
-}
 
-/**
- * Convert Lead to Customer Mutation
- * Converts lead to customer and updates lead status
- */
-export function useConvertLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, data }: { id: string | number; data: { customer_type?: 'individual' | 'business'; assigned_to_id?: number } }) =>
-      leadService.convertLead(id, data),
-    onSuccess: (response) => {
-      const lead = response.lead;
-      toaster.create({
-        title: 'Lead converted',
-        description: `Lead "${lead.name || lead.organization_name}" has been converted to a customer.`,
-        type: 'success',
-      });
-      
-      // Invalidate leads and customers
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', lead.id] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error converting lead',
-        description: error.response?.data?.detail || error.response?.data?.non_field_errors?.[0] || 'Failed to convert lead.',
-        type: 'error',
-      });
-    },
+/** Move a lead to a stage of the pipeline. In the won stage it becomes a customer with a won deal. */
+export const useMoveLeadToStage = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, stage }: { id: LeadId; stage: { id?: number; key: string; name: string } }) =>
+      leadService.moveLeadStage(id, stage),
+    success: (_, { stage }) => ({
+      title: 'Lead moved',
+      description: `Lead moved to ${stage.name} stage.`,
+    }),
+    failure: { title: 'Error moving lead', description: 'Failed to move lead. Please try again.' },
+    invalidates: [...LEAD_QUERIES, ['deals'], ['customers']],
   });
-}
 
-/**
- * Convert Lead to Deal Mutation
- * Converts lead to deal and moves to a specific stage
- */
-export function useConvertLeadToDeal() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, stageKey, stageId }: { id: string | number; stageKey: string; stageId?: number }) =>
+export const useConvertLead = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, data }: { id: LeadId; data: ConvertLeadData }) => leadService.convertLead(id, data),
+    success: ({ lead }) => ({
+      title: 'Lead converted',
+      description: `Lead "${nameOf(lead)}" has been converted to a customer.`,
+    }),
+    failure: { title: 'Error converting lead', description: 'Failed to convert lead.' },
+    invalidates: [...LEAD_QUERIES, ['customers']],
+  });
+
+export const useConvertLeadToDeal = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, stageKey, stageId }: { id: LeadId; stageKey: string; stageId?: number }) =>
       leadService.convertLeadToDeal(id, stageKey, stageId),
-    onSuccess: (response) => {
-      const lead = response.lead;
-      toaster.create({
-        title: 'Lead converted to deal',
-        description: response.message || `Lead "${lead.name || lead.organization_name}" has been converted to a deal.`,
-        type: 'success',
-      });
-      
-      // Invalidate leads, deals, and customers
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', lead.id] });
-      queryClient.invalidateQueries({ queryKey: ['deals'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error converting lead to deal',
-        description: error.response?.data?.error || error.response?.data?.detail || 'Failed to convert lead to deal.',
-        type: 'error',
-      });
-    },
+    success: ({ lead, message }) => ({
+      title: 'Lead converted to deal',
+      description: message || `Lead "${nameOf(lead)}" has been converted to a deal.`,
+    }),
+    failure: { title: 'Error converting lead to deal', description: 'Failed to convert lead to deal.' },
+    invalidates: [...LEAD_QUERIES, ['deals'], ['customers']],
   });
-}
 
-/**
- * Qualify Lead Mutation
- * Marks lead as qualified
- */
-export function useQualifyLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: (id: string | number) => leadService.qualifyLead(id),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead qualified',
-        description: `Lead "${data.name || data.organization_name}" has been marked as qualified.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error qualifying lead',
-        description: error.response?.data?.detail || 'Failed to qualify lead.',
-        type: 'error',
-      });
-    },
+export const useQualifyLead = () =>
+  useNotifyingMutation({
+    mutationFn: (id: LeadId) => leadService.qualifyLead(id),
+    success: ({ lead }) => ({
+      title: 'Lead qualified',
+      description: `Lead "${nameOf(lead)}" has been marked as qualified.`,
+    }),
+    failure: { title: 'Error qualifying lead', description: 'Failed to qualify lead.' },
+    invalidates: LEAD_QUERIES,
   });
-}
 
-/**
- * Disqualify Lead Mutation
- * Marks lead as disqualified with optional reason
- */
-export function useDisqualifyLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, reason }: { id: string | number; reason?: string }) =>
-      leadService.disqualifyLead(id, reason),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead disqualified',
-        description: `Lead "${data.name || data.organization_name}" has been marked as disqualified.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error disqualifying lead',
-        description: error.response?.data?.detail || 'Failed to disqualify lead.',
-        type: 'error',
-      });
-    },
+export const useDisqualifyLead = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, reason }: { id: LeadId; reason?: string }) => leadService.disqualifyLead(id, reason),
+    success: ({ lead }) => ({
+      title: 'Lead disqualified',
+      description: `Lead "${nameOf(lead)}" has been marked as disqualified.`,
+    }),
+    failure: { title: 'Error disqualifying lead', description: 'Failed to disqualify lead.' },
+    invalidates: LEAD_QUERIES,
   });
-}
 
-/**
- * Assign Lead Mutation
- * Assigns lead to a user
- */
-export function useAssignLead() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, userId }: { id: string | number; userId: string | number }) =>
-      leadService.assignLead(id, userId),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead assigned',
-        description: `Lead "${data.name || data.organization_name}" has been assigned.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error assigning lead',
-        description: error.response?.data?.detail || 'Failed to assign lead.',
-        type: 'error',
-      });
-    },
+export const useAssignLead = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, employeeId }: { id: LeadId; employeeId: LeadId }) => leadService.assignLead(id, employeeId),
+    success: ({ lead }) => ({ title: 'Lead assigned', description: `Lead "${nameOf(lead)}" has been assigned.` }),
+    failure: { title: 'Error assigning lead', description: 'Failed to assign lead.' },
+    invalidates: LEAD_QUERIES,
   });
-}
 
-/**
- * Update Lead Score Mutation
- * Updates lead score with reason
- */
-export function useUpdateLeadScore() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ id, score, reason }: { id: string | number; score: number; reason: string }) =>
+export const useUpdateLeadScore = () =>
+  useNotifyingMutation({
+    mutationFn: ({ id, score, reason }: { id: LeadId; score: number; reason: string }) =>
       leadService.updateLeadScore(id, score, reason),
-    onSuccess: (data) => {
-      toaster.create({
-        title: 'Lead score updated',
-        description: `Lead score updated to ${data.lead_score}.`,
-        type: 'success',
-      });
-      
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
-      queryClient.invalidateQueries({ queryKey: ['leadStats'] });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Error updating lead score',
-        description: error.response?.data?.detail || 'Failed to update lead score.',
-        type: 'error',
-      });
-    },
+    success: ({ lead }) => ({
+      title: 'Lead score updated',
+      description: `Lead score updated to ${lead.lead_score}.`,
+    }),
+    failure: { title: 'Error updating lead score', description: 'Failed to update lead score.' },
+    invalidates: LEAD_QUERIES,
   });
-}

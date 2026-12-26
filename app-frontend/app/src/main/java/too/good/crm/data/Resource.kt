@@ -1,5 +1,11 @@
 package too.good.crm.data
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
+import too.good.crm.data.api.userMessage
+import java.io.IOException
+
 /**
  * A generic wrapper class around data request states
  * Following Android best practices for API response handling
@@ -38,20 +44,27 @@ sealed class NetworkResult<T> {
 }
 
 /**
- * Extension function to convert NetworkResult to Resource
+ * Handle both outcomes of a call. A failure comes as the text to show to the user:
+ * [fallback] is for exceptions that have no text.
  */
-fun <T> NetworkResult<T>.toResource(): Resource<T> {
-    return when (this) {
-        is NetworkResult.Success -> Resource.Success(data)
-        is NetworkResult.Error -> Resource.Error(message)
-        is NetworkResult.Exception -> Resource.Error(
-            exception.message ?: "Unknown error occurred"
-        )
-    }
+inline fun <T, R> NetworkResult<T>.fold(
+    onSuccess: (T) -> R,
+    onFailure: (String) -> R,
+    fallback: String = "Unknown error occurred"
+): R = when (this) {
+    is NetworkResult.Success -> onSuccess(data)
+    is NetworkResult.Error -> onFailure(message)
+    is NetworkResult.Exception -> onFailure(exception.message ?: fallback)
 }
 
 /**
- * Inline function for safe API calls with automatic error handling
+ * Extension function to convert NetworkResult to Resource
+ */
+fun <T> NetworkResult<T>.toResource(): Resource<T> =
+    fold(onSuccess = { Resource.Success(it) }, onFailure = { Resource.Error(it) })
+
+/**
+ * Function for safe API calls with automatic error handling
  * 
  * Usage:
  * ```
@@ -62,21 +75,39 @@ fun <T> NetworkResult<T>.toResource(): Resource<T> {
  */
 suspend fun <T> safeApiCall(apiCall: suspend () -> T): NetworkResult<T> {
     return try {
-        val response = apiCall()
-        NetworkResult.Success(response)
-    } catch (e: retrofit2.HttpException) {
+        NetworkResult.Success(apiCall())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HttpException) {
         // HTTP errors (4xx, 5xx)
-        val errorBody = e.response()?.errorBody()?.string()
-        val message = errorBody ?: "HTTP ${e.code()}: ${e.message()}"
-        NetworkResult.Error(message, e.code())
-    } catch (e: java.net.UnknownHostException) {
-        NetworkResult.Error("No internet connection. Please check your network.")
-    } catch (e: java.net.SocketTimeoutException) {
-        NetworkResult.Error("Connection timeout. Please try again.")
-    } catch (e: java.io.IOException) {
-        NetworkResult.Error("Network error. Please try again.")
+        NetworkResult.Error(e.userMessage(), e.code())
+    } catch (e: IOException) {
+        NetworkResult.Error(e.userMessage())
     } catch (e: Exception) {
         NetworkResult.Exception(e)
     }
 }
 
+/**
+ * The same for repositories that use Kotlin's Result. The message of the exception in a
+ * failed Result is the text to show to the user.
+ * 
+ * @param tag Tag for the log
+ * @param action What the call does, as in "fetch customers"
+ * @param describe Gives the text for the user
+ */
+suspend fun <T> apiResult(
+    tag: String,
+    action: String,
+    describe: (Exception) -> String = { it.userMessage("Failed to $action") },
+    apiCall: suspend () -> T
+): Result<T> {
+    return try {
+        Result.success(apiCall())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(tag, "Failed to $action", e)
+        Result.failure(Exception(describe(e), e))
+    }
+}

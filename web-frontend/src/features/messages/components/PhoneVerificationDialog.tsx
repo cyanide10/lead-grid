@@ -15,11 +15,11 @@ import {
   DialogHeader,
   DialogBody,
   DialogCloseTrigger,
-  Spinner,
 } from '@chakra-ui/react';
-import { FiSend, FiPhone, FiCheck, FiX } from 'react-icons/fi';
+import { FiSend, FiPhone } from 'react-icons/fi';
 import { toaster } from '@/components/ui/toaster';
-import api from '@/lib/apiClient';
+import { getErrorMessage } from '@/utils/errorHandling';
+import { telegramService } from '../services/telegram.service';
 
 interface PhoneVerificationDialogProps {
   isOpen: boolean;
@@ -48,7 +48,6 @@ export const PhoneVerificationDialog = ({
     }
 
     // Validate phone number format on frontend
-    const phoneRegex = /^\+?[1-9]\d{1,14}$/;
     const digitsOnly = trimmedPhone.replace(/[^\d+]/g, '');
     
     if (!digitsOnly.startsWith('+') && digitsOnly.length < 10) {
@@ -63,41 +62,23 @@ export const PhoneVerificationDialog = ({
     setIsSending(true);
 
     try {
-      // Send the user-entered phone number to backend
-      const response = await api.post('/telegram/send-verification-code/', {
-        phone_number: trimmedPhone, // Dynamic phone number from user input
+      const response = await telegramService.sendVerificationCode(trimmedPhone);
+
+      toaster.create({
+        title: 'Code Sent!',
+        description: `Verification code sent to ${response.phone_number}`,
+        type: 'success',
+        duration: 5000,
       });
-
-      if (response.data.success) {
-        toaster.create({
-          title: 'Code Sent!',
-          description: `Verification code sent to ${response.data.phone_number}`,
-          type: 'success',
-          duration: 5000,
-        });
-
-        // Get verification code and URL from response
-        // The backend generates the URL with the phone number we sent
-        const verificationUrl = response.data.verification_url || '';
-        const verificationCode = response.data.verification_code || '';
-        const normalizedPhone = response.data.phone_number || trimmedPhone;
-
-        if (!verificationCode || !verificationUrl) {
-          throw new Error('Verification code or URL not received from server');
-        }
-
-        onVerificationSent(normalizedPhone, verificationCode, verificationUrl);
-        setPhoneNumber('');
-        onClose();
-      } else {
-        throw new Error(response.data.error || 'Failed to send code');
-      }
-    } catch (error: any) {
+      onVerificationSent(response.phone_number, response.verification_code, response.verification_url);
+      setPhoneNumber('');
+      onClose();
+    } catch (error) {
       console.error('Error sending verification code:', error);
       
       toaster.create({
         title: 'Error',
-        description: error.response?.data?.error || error.message || 'Failed to send verification code',
+        description: getErrorMessage(error, 'Failed to send verification code'),
         type: 'error',
         duration: 5000,
       });
@@ -170,8 +151,8 @@ export const PhoneVerificationDialog = ({
                 onClick={handleSendCode}
                 loading={isSending}
                 loadingText="Sending..."
-                leftIcon={<FiSend />}
               >
+                <FiSend />
                 Send Code
               </Button>
             </HStack>

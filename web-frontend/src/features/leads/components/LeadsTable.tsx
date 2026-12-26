@@ -10,7 +10,7 @@ import {
 } from '@chakra-ui/react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Card, ResponsiveTable } from '@/components/common';
-import type { Lead } from '../../types';
+import type { Lead } from '@/types';
 import { LeadStatusBadge } from './LeadStatusBadge';
 import { LeadScoreIndicator } from './LeadScoreIndicator';
 import { FiEdit, FiTrash2, FiEye, FiMail, FiBriefcase } from 'react-icons/fi';
@@ -103,7 +103,7 @@ export const LeadsTable = ({
                 <HStack gap={1.5}>
                   <FiBriefcase size={14} color="#718096" />
                   <Text fontSize="sm" color="gray.600">
-                    {lead.company || 'No company'}
+                    {lead.organization_name || 'No company'}
                   </Text>
                 </HStack>
                 {lead.job_title && (
@@ -287,7 +287,7 @@ export const LeadsTable = ({
                 </Table.Cell>
                 <Table.Cell>
                   <VStack align="flex-start" gap={0}>
-                    <Text fontWeight="medium" fontSize="sm" color="gray.700">{lead.company || '-'}</Text>
+                    <Text fontWeight="medium" fontSize="sm" color="gray.700">{lead.organization_name || '-'}</Text>
                     {lead.job_title && (
                       <Text fontSize="xs" color="gray.600">{lead.job_title}</Text>
                     )}

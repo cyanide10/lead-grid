@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import too.good.crm.data.ActiveMode
 import too.good.crm.data.UserSession
-import too.good.crm.data.models.Employee
+import too.good.crm.data.model.Employee
 import too.good.crm.data.repository.AuthRepository
 import too.good.crm.features.profile.ProfileViewModel
 import too.good.crm.ui.components.AppScaffoldWithDrawer
@@ -42,7 +42,7 @@ fun EmployeesScreen(
     val profileState by profileViewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     
-    val viewModel = remember { EmployeeViewModel(context) }
+    val viewModel = remember { EmployeeViewModel() }
     val uiState by viewModel.uiState.collectAsState()
     
     var activeMode by remember { mutableStateOf(UserSession.activeMode) }
@@ -82,23 +82,10 @@ fun EmployeesScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         title = "Employees",
         activeMode = activeMode,

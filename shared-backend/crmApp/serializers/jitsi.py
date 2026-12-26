@@ -2,14 +2,16 @@
 Serializers for Jitsi call sessions and user presence
 """
 from rest_framework import serializers
-from crmApp.models import JitsiCallSession, UserPresence, User
+
+from crmApp.models import JitsiCallSession, User, UserPresence
+from crmApp.services.jitsi_service import jitsi_service
 
 
 class UserPresenceSerializer(serializers.ModelSerializer):
     """Serializer for user presence/status"""
     
     username = serializers.CharField(source='user.username', read_only=True)
-    full_name = serializers.SerializerMethodField()
+    full_name = serializers.CharField(source='user.full_name', read_only=True)
     is_online = serializers.BooleanField(read_only=True)
     is_available = serializers.BooleanField(read_only=True)
     
@@ -28,20 +30,14 @@ class UserPresenceSerializer(serializers.ModelSerializer):
             'current_call',
         ]
         read_only_fields = ['user', 'last_seen', 'current_call']
-    
-    def get_full_name(self, obj):
-        """Get user's full name"""
-        if obj.user.first_name or obj.user.last_name:
-            return f"{obj.user.first_name} {obj.user.last_name}".strip()
-        return obj.user.username
 
 
 class OnlineUserSerializer(serializers.Serializer):
-    """Simplified serializer for listing online users"""
+    """Simplified serializer for listing online users, from their UserPresence"""
     
-    id = serializers.IntegerField()
-    username = serializers.CharField()
-    full_name = serializers.CharField()
+    id = serializers.IntegerField(source='user_id')
+    username = serializers.CharField(source='user.username')
+    full_name = serializers.CharField(source='user.full_name')
     status = serializers.CharField()
     available_for_calls = serializers.BooleanField()
     status_message = serializers.CharField()
@@ -51,8 +47,8 @@ class OnlineUserSerializer(serializers.Serializer):
 class JitsiCallSessionSerializer(serializers.ModelSerializer):
     """Serializer for Jitsi call sessions"""
     
-    initiator_name = serializers.SerializerMethodField()
-    recipient_name = serializers.SerializerMethodField()
+    initiator_name = serializers.CharField(source='initiator.full_name', read_only=True, allow_null=True)
+    recipient_name = serializers.CharField(source='recipient.full_name', read_only=True, allow_null=True)
     duration_formatted = serializers.CharField(read_only=True)
     is_active = serializers.BooleanField(read_only=True)
     participant_count = serializers.IntegerField(read_only=True)
@@ -98,57 +94,26 @@ class JitsiCallSessionSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
     
-    def get_initiator_name(self, obj):
-        """Get initiator's name"""
-        if obj.initiator:
-            if obj.initiator.first_name or obj.initiator.last_name:
-                return f"{obj.initiator.first_name} {obj.initiator.last_name}".strip()
-            return obj.initiator.username
-        return None
-    
-    def get_recipient_name(self, obj):
-        """Get recipient's name"""
-        if obj.recipient:
-            if obj.recipient.first_name or obj.recipient.last_name:
-                return f"{obj.recipient.first_name} {obj.recipient.last_name}".strip()
-            return obj.recipient.username
-        return None
-    
     def get_jitsi_url(self, obj):
-        """Get 8x8 Video URL with JWT token for this call"""
-        from crmApp.services.jitsi_service import jitsi_service
-        
-        # Get user from context if available
-        request = self.context.get('request')
-        if request and request.user:
-            try:
-                video_data = jitsi_service.get_video_url(obj, request.user)
-                return video_data
-            except Exception as e:
-                # Return basic info if JWT generation fails
-                return {
-                    'room_name': obj.room_name,
-                    'error': str(e)
-                }
-        
-        # Return minimal info if no user context
-        return {'room_name': obj.room_name}
+        """Get what the current user needs to join the call"""
+        try:
+            return jitsi_service.get_video_url(obj, self.context['request'].user)
+        except Exception as e:
+            # Signing the token fails if the API key is invalid
+            return {'room_name': obj.room_name, 'error': str(e)}
 
 
 class InitiateCallSerializer(serializers.Serializer):
     """Serializer for initiating a call"""
     
-    recipient_id = serializers.IntegerField(required=False, allow_null=True)
+    recipient_id = serializers.PrimaryKeyRelatedField(
+        source='recipient',
+        queryset=User.objects.all(),
+        required=False,
+        allow_null=True,
+        error_messages={'does_not_exist': 'Recipient user not found'}
+    )
     call_type = serializers.ChoiceField(choices=['audio', 'video'], default='video')
-    
-    def validate_recipient_id(self, value):
-        """Validate recipient exists"""
-        if value:
-            try:
-                User.objects.get(id=value)
-            except User.DoesNotExist:
-                raise serializers.ValidationError("Recipient user not found")
-        return value
 
 
 class UpdateCallStatusSerializer(serializers.Serializer):

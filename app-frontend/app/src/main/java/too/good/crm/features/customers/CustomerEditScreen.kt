@@ -15,12 +15,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
 import too.good.crm.ui.components.*
 import too.good.crm.ui.theme.DesignTokens
 import too.good.crm.ui.utils.*
 import too.good.crm.data.rbac.PermissionManager
 import android.widget.Toast
+import too.good.crm.data.model.CreateCustomerRequest
+import too.good.crm.data.model.Customer as ApiCustomer
+import androidx.compose.foundation.horizontalScroll
 
 /**
  * Customer Edit Screen
@@ -37,35 +39,46 @@ fun CustomerEditScreen(
     val context = LocalContext.current
     val viewModel: CustomersViewModel = viewModel()
     val uiState by viewModel.uiState.collectAsState()
-    val coroutineScope = rememberCoroutineScope()
     
-    val customer = remember(uiState.customers, customerId) {
-        uiState.customers.find { it.id == customerId }
-    }
+    var customer by remember { mutableStateOf<ApiCustomer?>(null) }
     
     // Form state - matching web frontend structure
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf(customer?.email ?: "") }
-    var phone by remember { mutableStateOf(customer?.phone ?: "") }
-    var companyName by remember { mutableStateOf(customer?.company ?: "") }
+    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var companyName by remember { mutableStateOf("") }
     var jobTitle by remember { mutableStateOf("") }
-    var website by remember { mutableStateOf(customer?.website ?: "") }
-    var status by remember { mutableStateOf(customer?.status ?: CustomerStatus.ACTIVE) }
+    var website by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf(CustomerStatus.ACTIVE) }
     var address by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
     var state by remember { mutableStateOf("") }
     var postalCode by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("") }
-    var industry by remember { mutableStateOf(customer?.industry ?: "") }
+    var industry by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     
-    // Split customer name into first/last on initial load
-    LaunchedEffect(customer?.name) {
-        customer?.name?.let { fullName ->
-            val parts = fullName.split(" ", limit = 2)
-            firstName = parts.getOrNull(0) ?: ""
-            lastName = parts.getOrNull(1) ?: ""
+    // Fill the form with the whole record: saving sends all fields
+    LaunchedEffect(customerId) {
+        viewModel.getCustomer(customerId)?.let {
+            val nameParts = it.name.split(" ", limit = 2)
+            firstName = it.firstName?.ifBlank { null } ?: nameParts[0]
+            lastName = it.lastName?.ifBlank { null } ?: nameParts.getOrElse(1) { "" }
+            email = it.email
+            phone = it.phone.orEmpty()
+            companyName = it.companyName.orEmpty()
+            jobTitle = it.jobTitle.orEmpty()
+            website = it.website.orEmpty()
+            status = CustomerStatus.of(it.status)
+            address = it.address.orEmpty()
+            city = it.city.orEmpty()
+            state = it.state.orEmpty()
+            postalCode = it.postalCode.orEmpty()
+            country = it.country.orEmpty()
+            industry = it.industry.orEmpty()
+            notes = it.notes.orEmpty()
+            customer = it
         }
     }
     
@@ -348,7 +361,9 @@ fun CustomerEditScreen(
                                         modifier = Modifier.padding(bottom = 8.dp)
                                     )
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         CustomerStatus.values().forEach { statusValue ->
@@ -570,19 +585,19 @@ fun CustomerEditScreen(
                                 if (isSaving) return@Button
                                 
                                 isSaving = true
-                                // Combine first and last name for the name field
-                                val fullName = "$firstName $lastName".trim()
-                                
-                                coroutineScope.launch {
-                                    viewModel.updateCustomer(
-                                        customerId = customerIdInt,
-                                        name = fullName,
+                                // Success/error handling is done in LaunchedEffect above
+                                viewModel.updateCustomer(
+                                    customerId = customerIdInt,
+                                    request = CreateCustomerRequest(
+                                        // Combine first and last name for the name field
+                                        name = "$firstName $lastName".trim(),
                                         firstName = firstName,
                                         lastName = lastName,
                                         email = email,
                                         phone = phone,
                                         companyName = companyName,
                                         jobTitle = jobTitle,
+                                        customerType = customer?.customerType ?: "individual",
                                         status = status.name.lowercase(),
                                         address = address,
                                         city = city,
@@ -593,8 +608,7 @@ fun CustomerEditScreen(
                                         industry = industry,
                                         notes = notes
                                     )
-                                    // Success/error handling is done in LaunchedEffect above
-                                }
+                                )
                             },
                             modifier = Modifier.weight(1f),
                             enabled = isFormValid && !isSaving,

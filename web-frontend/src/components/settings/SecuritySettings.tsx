@@ -5,6 +5,7 @@ import { Field } from '../ui/field';
 import { FiLock } from 'react-icons/fi';
 import { useChangePassword } from '@/hooks/useUser';
 import { toaster } from '../ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 
 const SecuritySettings = () => {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -52,16 +53,11 @@ const SecuritySettings = () => {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to change password:', error);
-      const errorMsg = error.response?.data?.old_password?.[0] || 
-                       error.response?.data?.new_password?.[0] || 
-                       error.response?.data?.detail || 
-                       error.response?.data?.error || 
-                       'Failed to change password. Please check your current password and try again.';
       toaster.create({
         title: 'Password Change Failed',
-        description: errorMsg,
+        description: getErrorMessage(error, 'Failed to change password. Please check your current password and try again.'),
         type: 'error',
         duration: 5000,
       });

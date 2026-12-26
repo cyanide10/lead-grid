@@ -43,7 +43,7 @@ fun SettingsScreenNew(
     val profileState by profileViewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     
-    val settingsViewModel = remember { SettingsViewModel(context) }
+    val settingsViewModel = remember { SettingsViewModel() }
     val settingsUiState by settingsViewModel.uiState.collectAsState()
     val passwordChangeState by settingsViewModel.passwordChangeState.collectAsState()
     
@@ -62,23 +62,10 @@ fun SettingsScreenNew(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         title = "Settings",
         activeMode = activeMode,

@@ -2,7 +2,6 @@
 Management command to sync all unsynced issues to Linear
 """
 from django.core.management.base import BaseCommand
-from django.db import transaction
 from crmApp.models import Issue, Organization
 from crmApp.services.issue_linear_service import IssueLinearService
 import logging
@@ -37,7 +36,7 @@ class Command(BaseCommand):
         if organization_id:
             try:
                 organization = Organization.objects.get(id=organization_id)
-                organizations = [organization]
+                organizations = Organization.objects.filter(id=organization_id)
                 self.stdout.write(f"Syncing issues for organization: {organization.name} (ID: {organization_id})\n")
             except Organization.DoesNotExist:
                 self.stdout.write(self.style.ERROR(f'Organization with ID {organization_id} not found'))

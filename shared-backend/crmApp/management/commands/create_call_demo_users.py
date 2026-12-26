@@ -89,7 +89,7 @@ class Command(BaseCommand):
                     vendor_user_profile = UserProfile.objects.create(
                         user=vendor_user,
                         organization=vendor_org,
-                        profile_type='employee',
+                        profile_type='vendor',
                         is_primary=True,
                         status='active'
                     )

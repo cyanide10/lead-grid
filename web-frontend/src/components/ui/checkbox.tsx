@@ -6,7 +6,7 @@ import type { ReactNode } from "react"
 
 export interface CheckboxProps extends CheckboxRootProps {
   children?: ReactNode
-  checked?: boolean
+  checked?: boolean | "indeterminate"
   onCheckedChange?: (details: { checked: boolean | "indeterminate" }) => void
 }
 

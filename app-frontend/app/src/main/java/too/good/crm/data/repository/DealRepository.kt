@@ -2,6 +2,7 @@ package too.good.crm.data.repository
 
 import too.good.crm.data.NetworkResult
 import too.good.crm.data.api.ApiClient
+import too.good.crm.data.fold
 import too.good.crm.data.model.*
 import too.good.crm.data.safeApiCall
 
@@ -10,7 +11,7 @@ import too.good.crm.data.safeApiCall
  * Handles all deal-related data operations
  */
 class DealRepository {
-    private val apiService = ApiClient.dealApiService
+    private val apiService get() = ApiClient.dealApiService
     
     /**
      * Get all deals with optional filters
@@ -53,15 +54,8 @@ class DealRepository {
     /**
      * Create new deal
      */
-    suspend fun createDeal(deal: CreateDealRequest): NetworkResult<Deal> {
-        android.util.Log.d("DealRepository", "📤 POST /api/deals/")
-        android.util.Log.d("DealRepository", "Request body: $deal")
-        
-        return safeApiCall {
-            val result = apiService.createDeal(deal)
-            android.util.Log.d("DealRepository", "✅ Deal created: ${result.id} - ${result.title}")
-            result
-        }
+    suspend fun createDeal(deal: CreateDealRequest): NetworkResult<Deal> = safeApiCall {
+        apiService.createDeal(deal)
     }
     
     /**
@@ -89,15 +83,14 @@ class DealRepository {
      * Mark deal as won
      */
     suspend fun winDeal(id: Int): NetworkResult<Deal> = safeApiCall {
-        apiService.markDealWon(id)
+        apiService.markDealWon(id).deal
     }
     
     /**
      * Mark deal as lost
      */
     suspend fun loseDeal(id: Int, lossReason: String? = null): NetworkResult<Deal> = safeApiCall {
-        val body = lossReason?.let { mapOf("lost_reason" to it) }
-        apiService.markDealLost(id, body)
+        apiService.markDealLost(id, if (lossReason == null) emptyMap() else mapOf("lost_reason" to lossReason)).deal
     }
     
     /**
@@ -111,14 +104,14 @@ class DealRepository {
      * Reopen closed deal
      */
     suspend fun reopenDeal(id: Int): NetworkResult<Deal> = safeApiCall {
-        apiService.reopenDeal(id)
+        apiService.reopenDeal(id).deal
     }
     
     /**
      * Move deal to different stage
      */
     suspend fun moveDealStage(id: Int, stageId: Int): NetworkResult<Deal> = safeApiCall {
-        apiService.moveDealStage(id, mapOf("stage_id" to stageId))
+        apiService.moveDealStage(id, mapOf("stage_id" to stageId)).deal
     }
     
     /**
@@ -138,26 +131,19 @@ class DealRepository {
     /**
      * Get default pipeline (filter by is_default)
      */
-    suspend fun getDefaultPipeline(): NetworkResult<Pipeline?> {
-        return when (val result = getPipelines()) {
-            is NetworkResult.Success -> {
-                val defaultPipeline = result.data.firstOrNull { it.isDefault }
-                if (defaultPipeline != null) {
-                    NetworkResult.Success(defaultPipeline)
-                } else {
-                    NetworkResult.Error("No default pipeline found")
-                }
-            }
-            is NetworkResult.Error -> NetworkResult.Error(result.message)
-            is NetworkResult.Exception -> NetworkResult.Exception(result.exception)
-        }
-    }
+    suspend fun getDefaultPipeline(): NetworkResult<Pipeline> = getPipelines().fold(
+        onSuccess = { pipelines ->
+            pipelines.firstOrNull { it.isDefault }?.let { NetworkResult.Success(it) }
+                ?: NetworkResult.Error("No default pipeline found")
+        },
+        onFailure = { NetworkResult.Error(it) }
+    )
     
     /**
      * Get pipeline stages
      */
     suspend fun getPipelineStages(pipelineId: Int): NetworkResult<List<PipelineStage>> = safeApiCall {
-        apiService.getPipelineStages(pipelineId)
+        apiService.getPipelineStages(pipelineId).results
     }
     
     /**

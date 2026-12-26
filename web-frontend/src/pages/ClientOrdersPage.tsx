@@ -5,7 +5,7 @@ import DashboardLayout from '../components/dashboard/DashboardLayout';
 import { OrderStats, OrderFilters, OrdersTable } from '../components/client-orders';
 import type { Order } from '../components/client-orders';
 import { useOrders, useOrderStats } from '@/hooks';
-import type { OrderFilters as OrderFiltersType } from '@/types';
+import type { OrderFilters as OrderFiltersType, OrderStatus } from '@/types';
 
 const ClientOrdersPage = () => {
   const navigate = useNavigate();
@@ -23,12 +23,11 @@ const ClientOrdersPage = () => {
 
   // Build API filters
   const apiFilters: OrderFiltersType = useMemo(() => {
-    const filters: OrderFiltersType = {};
+    const filters: OrderFiltersType = { page_size: 100 };
     if (searchQuery) filters.search = searchQuery;
-    if (statusFilter !== 'all') filters.status = statusFilter as any;
-    if (vendorFilter !== 'all') filters.vendor = parseInt(vendorFilter);
+    if (statusFilter !== 'all') filters.status = statusFilter as OrderStatus;
     return filters;
-  }, [searchQuery, statusFilter, vendorFilter]);
+  }, [searchQuery, statusFilter]);
 
   // Fetch data from backend
   const { data: ordersData, isLoading, error } = useOrders(apiFilters);
@@ -51,6 +50,9 @@ const ClientOrdersPage = () => {
     }));
   }, [orders]);
 
+  // The filter for vendors has their names, as they come from the orders
+  const shownOrders = mappedOrders.filter((order) => vendorFilter === 'all' || order.vendor === vendorFilter);
+
   // Get unique vendors for filter
   const vendors = useMemo(() => {
     const vendorNames = orders.map(o => o.vendor_name).filter(Boolean) as string[];
@@ -70,7 +72,7 @@ const ClientOrdersPage = () => {
     return {
       total: statsData.total || 0,
       completed: statsData.by_status?.completed || 0,
-      inProgress: statsData.by_status?.processing || 0,
+      inProgress: statsData.by_status?.in_progress || 0,
       pending: statsData.by_status?.pending || 0,
     };
   }, [statsData, mappedOrders]);
@@ -140,12 +142,12 @@ const ClientOrdersPage = () => {
 
         {/* Orders Table */}
         <OrdersTable
-          orders={mappedOrders}
+          orders={shownOrders}
           onView={handleViewDetails}
         />
 
         {/* Empty State */}
-        {mappedOrders.length === 0 && (
+        {shownOrders.length === 0 && (
           <Box
             textAlign="center"
             py={12}

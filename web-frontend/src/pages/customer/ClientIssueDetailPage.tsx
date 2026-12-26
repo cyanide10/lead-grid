@@ -15,9 +15,8 @@ import {
 } from '@chakra-ui/react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { Card, StandardButton, ConfirmDialog, ErrorState } from '@/components/common';
-import { issueService } from '@/features/issues/services/issue.service';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Issue, IssueComment, IssuePriority, IssueCategory } from '@/types';
+import { useAddIssueComment, useIssue, useIssueComments, useIssueMutations } from '@/features/issues/hooks/useIssues';
+import type { IssuePriority, IssueCategory, UpdateIssueData } from '@/types';
 import {
   FiArrowLeft,
   FiTrash2,
@@ -34,12 +33,11 @@ import {
   FiSave,
   FiCheckCircle,
 } from 'react-icons/fi';
-import { toaster } from '@/components/ui/toaster';
 
 const ClientIssueDetailPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const issueId = Number(id);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [newComment, setNewComment] = useState('');
   const [isEditing, setIsEditing] = useState(false);
@@ -50,21 +48,12 @@ const ClientIssueDetailPage = () => {
   const [editPriority, setEditPriority] = useState<IssuePriority>('medium');
   const [editCategory, setEditCategory] = useState<IssueCategory>('general');
 
-  // Fetch issue data
-  const { data: issue, isLoading, error } = useQuery<Issue>({
-    queryKey: ['issue', id],
-    queryFn: () => issueService.getById(Number(id)),
-    enabled: !!id,
-  });
-
-  // Fetch comments
-  const { data: commentsData, isLoading: isLoadingComments } = useQuery<{ comments: IssueComment[]; count: number }>({
-    queryKey: ['issueComments', id],
-    queryFn: () => issueService.getComments(Number(id)),
-    enabled: !!id,
-  });
-
+  const { data: issue, isLoading, error } = useIssue(issueId);
+  const { data: commentsData, isLoading: isLoadingComments } = useIssueComments(issueId);
   const comments = commentsData?.comments || [];
+
+  const { updateIssue, deleteIssue } = useIssueMutations();
+  const addComment = useAddIssueComment(issueId);
 
   // Initialize edit form when issue loads
   useEffect(() => {
@@ -75,80 +64,6 @@ const ClientIssueDetailPage = () => {
       setEditCategory(issue.category);
     }
   }, [issue]);
-
-  // Update mutation
-  const updateMutation = useMutation({
-    mutationFn: (data: Partial<Issue>) => issueService.update(Number(id), data),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['issue', id] });
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      setIsEditing(false);
-      toaster.create({
-        title: 'Issue Updated',
-        description: data.linear_synced 
-          ? 'Issue has been updated and synced to Linear' 
-          : 'Issue has been updated successfully',
-        type: 'success',
-        duration: 3000,
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Update Failed',
-        description: error.response?.data?.details || 'Failed to update issue',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
-
-  // Delete mutation
-  const deleteMutation = useMutation({
-    mutationFn: () => issueService.delete(Number(id)),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['issues'] });
-      toaster.create({
-        title: 'Issue Deleted',
-        description: 'Issue has been successfully deleted',
-        type: 'success',
-        duration: 3000,
-      });
-      navigate('/client/issues');
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Delete Failed',
-        description: error.response?.data?.details || 'Failed to delete issue',
-        type: 'error',
-        duration: 3000,
-      });
-    },
-  });
-
-  // Add comment mutation
-  const addCommentMutation = useMutation({
-    mutationFn: (content: string) => issueService.addComment(Number(id), content),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['issueComments', id] });
-      setNewComment('');
-      toaster.create({
-        title: 'Comment Added',
-        description: data.synced_to_linear 
-          ? 'Your comment has been added and synced to Linear' 
-          : 'Your comment has been added successfully',
-        type: 'success',
-        duration: 3000,
-      });
-    },
-    onError: (error: any) => {
-      toaster.create({
-        title: 'Failed to Add Comment',
-        description: error.response?.data?.details || 'An error occurred',
-        type: 'error',
-        duration: 4000,
-      });
-    },
-  });
 
   const getPriorityColor = (priority: string) => {
     const colors = {
@@ -190,21 +105,21 @@ const ClientIssueDetailPage = () => {
   };
 
   const confirmDelete = () => {
-    deleteMutation.mutate();
+    deleteIssue.mutate(issueId, { onSuccess: () => navigate('/client/issues') });
     setIsDeleteDialogOpen(false);
   };
 
   const handleSave = () => {
     if (!issue) return;
     
-    const updateData: Partial<Issue> = {
+    const updateData: UpdateIssueData = {
       title: editTitle,
       description: editDescription,
       priority: editPriority,
       category: editCategory,
     };
     
-    updateMutation.mutate(updateData);
+    updateIssue.mutate({ id: issueId, data: updateData }, { onSuccess: () => setIsEditing(false) });
   };
 
   const handleCancelEdit = () => {
@@ -219,7 +134,7 @@ const ClientIssueDetailPage = () => {
 
   const handleAddComment = () => {
     if (!newComment.trim()) return;
-    addCommentMutation.mutate(newComment);
+    addComment.mutate(newComment, { onSuccess: () => setNewComment('') });
   };
 
   if (isLoading) {
@@ -268,7 +183,7 @@ const ClientIssueDetailPage = () => {
                 <StandardButton
                   variant="primary"
                   onClick={handleSave}
-                  loading={updateMutation.isPending}
+                  loading={updateIssue.isPending}
                   leftIcon={<FiSave />}
                 >
                   Save Changes
@@ -380,7 +295,7 @@ const ClientIssueDetailPage = () => {
                       <option value="low" style={{ color: 'black' }}>Low</option>
                       <option value="medium" style={{ color: 'black' }}>Medium</option>
                       <option value="high" style={{ color: 'black' }}>High</option>
-                      <option value="critical" style={{ color: 'black' }}>Critical</option>
+                      <option value="urgent" style={{ color: 'black' }}>Urgent</option>
                     </select>
                     <select
                       value={editCategory}
@@ -702,7 +617,7 @@ const ClientIssueDetailPage = () => {
                 <StandardButton
                   variant="primary"
                   onClick={handleAddComment}
-                  loading={addCommentMutation.isPending}
+                  loading={addComment.isPending}
                   disabled={!newComment.trim()}
                   leftIcon={<FiSend />}
                   size="sm"

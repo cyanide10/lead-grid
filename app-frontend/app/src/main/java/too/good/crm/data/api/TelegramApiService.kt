@@ -47,7 +47,7 @@ interface TelegramApiService {
  */
 data class SendVerificationCodeRequest(
     val phone_number: String,
-    val telegram_chat_id: Int? = null
+    val telegram_chat_id: Long? = null
 )
 
 /**
@@ -70,7 +70,7 @@ data class SendVerificationCodeResponse(
 data class VerifyPhoneCodeRequest(
     val phone_number: String,
     val verification_code: String,
-    val telegram_chat_id: Int
+    val telegram_chat_id: Long
 )
 
 /**

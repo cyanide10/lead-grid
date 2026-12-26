@@ -1,25 +1,23 @@
 /**
- * WebSocket Hook for Video Call Real-time Notifications
- * Replaces Pusher with self-hosted WebSocket using Django Channels
+ * What happens to the user's calls, live from the server through a WebSocket
  */
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
+import { API_CONFIG } from '@/config/api.config';
+import { session } from '@/lib/session';
+import type { CallStatus, CallType, VideoUrlData } from '@/types/video.types';
 
 export interface VideoCallEvent {
   event: 'call-initiated' | 'call-answered' | 'call-rejected' | 'call-ended';
   data: {
     id: number;
     room_name: string;
-    call_type: 'video' | 'audio';
-    status: 'pending' | 'active' | 'ended' | 'rejected';
+    call_type: CallType;
+    status: CallStatus;
     initiator: number;
     initiator_name: string;
     recipient: number | null;
     recipient_name: string | null;
-    jitsi_url: {
-      url: string;
-      token: string;
-      room_name: string;
-    };
+    jitsi_url: VideoUrlData;
     created_at: string | null;
     started_at: string | null;
     ended_at: string | null;
@@ -28,174 +26,68 @@ export interface VideoCallEvent {
   };
 }
 
-interface UseVideoCallWebSocketProps {
-  userId: number | null;
-  onCallInitiated?: (event: VideoCallEvent) => void;
-  onCallAnswered?: (event: VideoCallEvent) => void;
-  onCallRejected?: (event: VideoCallEvent) => void;
-  onCallEnded?: (event: VideoCallEvent) => void;
-  enabled?: boolean;
-}
+type VideoCallHandlers = Record<VideoCallEvent['event'], (event: VideoCallEvent) => void>;
 
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
-const RECONNECT_INTERVAL = 3000; // 3 seconds
-const PING_INTERVAL = 30000; // 30 seconds
+const WS_BASE_URL =
+  import.meta.env.VITE_WS_BASE_URL || API_CONFIG.BASE_URL.replace(/^http/, 'ws') || 'ws://localhost:8000';
+const RECONNECT_DELAY = 3000;
+const PING_INTERVAL = 30000;
 
-export const useVideoCallWebSocket = ({
-  userId,
-  onCallInitiated,
-  onCallAnswered,
-  onCallRejected,
-  onCallEnded,
-  enabled = true,
-}: UseVideoCallWebSocketProps) => {
-  const [isConnected, setIsConnected] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
-  const pingIntervalRef = useRef<NodeJS.Timeout>();
-  const shouldReconnectRef = useRef(true);
+/**
+ * Listen to the calls of this user, and reconnect whenever the connection is lost.
+ *
+ * @param userId - Nobody's calls if null
+ */
+export const useVideoCallWebSocket = (userId: number | null, handlers: VideoCallHandlers): void => {
+  const latestHandlers = useRef(handlers);
+  useEffect(() => {
+    latestHandlers.current = handlers;
+  });
 
-  const connect = useCallback(() => {
-    if (!userId || !enabled) {
-      console.log('[VideoCallWS] Not connecting: userId=', userId, 'enabled=', enabled);
-      return;
-    }
+  useEffect(() => {
+    if (!userId) return;
 
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      console.log('[VideoCallWS] Already connected');
-      return;
-    }
+    let socket: WebSocket;
+    let pingTimer: ReturnType<typeof setInterval> | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let isStopped = false;
 
-    const wsUrl = `${WS_BASE_URL}/ws/video-call/${userId}/`;
-    console.log('[VideoCallWS] Connecting to:', wsUrl);
+    const connect = () => {
+      // Browsers can't send a header with a WebSocket, so the token goes in as a subprotocol
+      socket = new WebSocket(`${WS_BASE_URL}/ws/video-call/${userId}/`, ['bearer', session.getToken()]);
 
-    try {
-      const ws = new WebSocket(wsUrl);
-
-      ws.onopen = () => {
-        console.log('[VideoCallWS] Connected successfully');
-        setIsConnected(true);
-        
-        // Start ping interval for keep-alive
-        pingIntervalRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
+      socket.onopen = () => {
+        pingTimer = setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
           }
         }, PING_INTERVAL);
       };
 
-      ws.onmessage = (event) => {
+      // Other messages are the answers to connecting and to pings
+      socket.onmessage = ({ data }) => {
         try {
-          const message = JSON.parse(event.data);
-          console.log('[VideoCallWS] Received message:', message);
-
-          // Handle connection confirmation
-          if (message.type === 'connection_established') {
-            console.log('[VideoCallWS] Connection confirmed:', message.message);
-            return;
-          }
-
-          // Handle pong responses
-          if (message.type === 'pong') {
-            return;
-          }
-
-          // Handle video call events
-          const videoEvent = message as VideoCallEvent;
-          
-          switch (videoEvent.event) {
-            case 'call-initiated':
-              console.log('[VideoCallWS] Call initiated:', videoEvent.data);
-              onCallInitiated?.(videoEvent);
-              break;
-            case 'call-answered':
-              console.log('[VideoCallWS] Call answered:', videoEvent.data);
-              onCallAnswered?.(videoEvent);
-              break;
-            case 'call-rejected':
-              console.log('[VideoCallWS] Call rejected:', videoEvent.data);
-              onCallRejected?.(videoEvent);
-              break;
-            case 'call-ended':
-              console.log('[VideoCallWS] Call ended:', videoEvent.data);
-              onCallEnded?.(videoEvent);
-              break;
-            default:
-              console.log('[VideoCallWS] Unknown event:', message);
-          }
+          const message = JSON.parse(data);
+          latestHandlers.current[message.event as VideoCallEvent['event']]?.(message);
         } catch (error) {
-          console.error('[VideoCallWS] Error parsing message:', error);
+          console.error('Failed to handle a call event:', error);
         }
       };
 
-      ws.onerror = (error) => {
-        console.error('[VideoCallWS] WebSocket error:', error);
-      };
-
-      ws.onclose = (event) => {
-        console.log('[VideoCallWS] Disconnected:', event.code, event.reason);
-        setIsConnected(false);
-        
-        // Clear ping interval
-        if (pingIntervalRef.current) {
-          clearInterval(pingIntervalRef.current);
-        }
-
-        // Attempt reconnection if enabled
-        if (shouldReconnectRef.current && enabled) {
-          console.log(`[VideoCallWS] Reconnecting in ${RECONNECT_INTERVAL}ms...`);
-          reconnectTimeoutRef.current = setTimeout(() => {
-            connect();
-          }, RECONNECT_INTERVAL);
+      socket.onclose = () => {
+        clearInterval(pingTimer);
+        if (!isStopped) {
+          reconnectTimer = setTimeout(connect, RECONNECT_DELAY);
         }
       };
-
-      wsRef.current = ws;
-    } catch (error) {
-      console.error('[VideoCallWS] Connection error:', error);
-    }
-  }, [userId, enabled, onCallInitiated, onCallAnswered, onCallRejected, onCallEnded]);
-
-  const disconnect = useCallback(() => {
-    // Only log if there was an active connection
-    if (wsRef.current) {
-      console.log('[VideoCallWS] Disconnecting...');
-    }
-    shouldReconnectRef.current = false;
-
-    // Clear timers
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-    }
-    if (pingIntervalRef.current) {
-      clearInterval(pingIntervalRef.current);
-    }
-
-    // Close WebSocket
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-
-    setIsConnected(false);
-  }, []);
-
-  useEffect(() => {
-    if (enabled && userId) {
-      shouldReconnectRef.current = true;
-      connect();
-    } else {
-      disconnect();
-    }
+    };
+    connect();
 
     return () => {
-      disconnect();
+      isStopped = true;
+      clearTimeout(reconnectTimer);
+      clearInterval(pingTimer);
+      socket.close();
     };
-  }, [userId, enabled, connect, disconnect]);
-
-  return {
-    isConnected,
-    connect,
-    disconnect,
-  };
+  }, [userId]);
 };

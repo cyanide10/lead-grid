@@ -28,7 +28,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jitsi.meet.sdk.BroadcastEvent
 import org.jitsi.meet.sdk.BroadcastIntentHelper
-import too.good.crm.data.ActiveMode
 import too.good.crm.data.UserSession
 import too.good.crm.data.repository.VideoRepository
 import too.good.crm.features.activities.ActivitiesScreen
@@ -73,7 +72,6 @@ class MainActivity : ComponentActivity() {
             intent?.let {
                 when (it.action) {
                     BroadcastEvent.Type.CONFERENCE_TERMINATED.action -> {
-                        android.util.Log.d("MainActivity", "🔴 Jitsi conference ended - ${it.action}")
                         // Clear the call UI immediately
                         too.good.crm.ui.video.GlobalCallState.clearCall()
                         
@@ -83,7 +81,6 @@ class MainActivity : ComponentActivity() {
                                 val videoRepository = VideoRepository()
                                 val activeCall = videoRepository.getMyActiveCall()
                                 if (activeCall is too.good.crm.data.Resource.Success && activeCall.data != null) {
-                                    android.util.Log.d("MainActivity", "Ending active call ${activeCall.data.id}")
                                     videoRepository.endCall(activeCall.data.id)
                                 }
                             } catch (e: Exception) {
@@ -102,30 +99,17 @@ class MainActivity : ComponentActivity() {
         // Initialize ApiClient with context for runtime URL support
         too.good.crm.data.api.ApiClient.initialize(this)
         
-        // Initialize VideoCallHelper for global access
-        VideoCallHelper.initialize()
-        
         // Initialize API client session (load saved token if exists)
         val authRepository = too.good.crm.data.repository.AuthRepository(this)
         authRepository.initializeSession()
         
         // Initialize and restore UserSession
-        android.util.Log.d("MainActivity", "=== INITIALIZING USER SESSION ===")
         too.good.crm.data.UserSession.initialize(this)
-        android.util.Log.d("MainActivity", "UserSession.initialize() called")
-        
         too.good.crm.data.UserSession.restoreSession()
-        android.util.Log.d("MainActivity", "UserSession.restoreSession() called")
-        
-        val restoredProfile = too.good.crm.data.UserSession.currentProfile
-        android.util.Log.d("MainActivity", "After restore - currentProfile: userId=${restoredProfile?.id}, name=${restoredProfile?.name}")
         
         // Initialize permissions if user is logged in
         if (authRepository.isLoggedIn()) {
-            android.util.Log.d("MainActivity", "User is logged in, initializing permissions")
-            too.good.crm.data.rbac.PermissionInitializer.initializeAsync(this)
-        } else {
-            android.util.Log.d("MainActivity", "User is NOT logged in")
+            too.good.crm.data.rbac.PermissionInitializer.initializeAsync()
         }
         
         // Register Jitsi conference event receiver
@@ -167,10 +151,6 @@ class MainActivity : ComponentActivity() {
                 val currentUserId = currentProfile?.id
                 
                 // Video Call Manager - runs globally
-                android.util.Log.d("MainActivity", "=== VIDEO CALL MANAGER STATE ===")
-                android.util.Log.d("MainActivity", "Composing with - isAuthenticated: $isAuthenticated, userId: $currentUserId, profile: ${currentProfile?.name}")
-                android.util.Log.d("MainActivity", "UserSession.currentProfile (direct): ${UserSession.currentProfile?.id}")
-                android.util.Log.d("MainActivity", "currentProfileState.value: ${UserSession.currentProfileState.value?.id}")
                 
                 VideoCallManager(
                     isAuthenticated = isAuthenticated,
@@ -197,12 +177,7 @@ class MainActivity : ComponentActivity() {
                             LoginScreen(
                                 onLoginClicked = {
                                     // Navigate to appropriate dashboard based on user role
-                                    val destination = if (UserSession.activeMode == ActiveMode.CLIENT) {
-                                        "client-dashboard"
-                                    } else {
-                                        "dashboard"
-                                    }
-                                    navController.navigate(destination) {
+                                    navController.navigate(UserSession.homeRoute) {
                                         popUpTo("main") { inclusive = true }
                                     }
                                 },
@@ -513,7 +488,6 @@ class MainActivity : ComponentActivity() {
                         }
                         composable("issues") {
                             CustomerIssuesListScreen(
-                                organizationId = 1, // TODO: Get from user session
                                 onNavigateToCreate = {
                                     navController.navigate("create-issue")
                                 },
@@ -561,14 +535,12 @@ class MainActivity : ComponentActivity() {
             registerReceiver(jitsiMeetEventReceiver, intentFilter)
         }
         
-        android.util.Log.d("MainActivity", "✅ Jitsi event receiver registered")
     }
     
     override fun onDestroy() {
         super.onDestroy()
         try {
             unregisterReceiver(jitsiMeetEventReceiver)
-            android.util.Log.d("MainActivity", "Jitsi event receiver unregistered")
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Error unregistering receiver", e)
         }
@@ -584,12 +556,7 @@ fun MainScreen(navController: NavController) {
     LaunchedEffect(Unit) {
         if (authRepository.isLoggedIn()) {
             // User is logged in, navigate to dashboard
-            val destination = if (UserSession.activeMode == ActiveMode.CLIENT) {
-                "client-dashboard"
-            } else {
-                "dashboard"
-            }
-            navController.navigate(destination) {
+            navController.navigate(UserSession.homeRoute) {
                 popUpTo("main") { inclusive = true }
             }
         }

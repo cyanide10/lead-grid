@@ -1,18 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Text, VStack } from '@chakra-ui/react';
 import { toaster } from '../ui/toaster';
-import { authService } from '@/services';
+import { authService, type TelegramWidgetUser } from '@/services/auth.service';
 import { useAuth } from '@/hooks';
-
-interface TelegramUser {
-  id: number;
-  first_name: string;
-  last_name?: string;
-  username?: string;
-  photo_url?: string;
-  auth_date: number;
-  hash: string;
-}
 
 interface TelegramLoginButtonProps {
   botUsername?: string;
@@ -45,51 +35,33 @@ export const TelegramLoginButton = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [requiresLink, setRequiresLink] = useState(false);
-  const [telegramUserData, setTelegramUserData] = useState<TelegramUser | null>(null);
+  const [telegramUserData, setTelegramUserData] = useState<TelegramWidgetUser | null>(null);
   const { login: authLogin } = useAuth();
 
   useEffect(() => {
     // Define callback function that Telegram widget will call
-    (window as any).onTelegramAuth = async (user: TelegramUser) => {
-      console.log('📱 Telegram authentication callback received:', user);
+    (window as any).onTelegramAuth = async (user: TelegramWidgetUser) => {
       setIsLoading(true);
 
       try {
-        // Send auth data to backend
-        const response = await fetch(`${import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'}/api/telegram/auth/`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(user),
-        });
+        const crmUser = await authService.loginWithTelegram(user);
 
-        const data = await response.json();
-
-        if (data.success && data.telegram_linked) {
-          // User already linked - authenticate directly
-          console.log('✅ Telegram user already linked, logging in...');
-          
+        if (crmUser) {
           toaster.create({
             title: 'Success!',
-            description: `Welcome back, ${data.user.full_name}!`,
+            description: `Welcome back, ${crmUser.full_name}!`,
             type: 'success',
             duration: 3000,
           });
 
-          // Store auth data
-          authService.setAuthData(data.token, data.user);
-          
           if (onAuthSuccess) {
             onAuthSuccess();
           } else {
             // Trigger page reload to update auth state
             window.location.reload();
           }
-        } else if (data.action_required === 'link_account') {
+        } else {
           // User needs to link their Telegram to existing CRM account
-          console.log('⚠️  Telegram account not linked, showing link form...');
-          
           setTelegramUserData(user);
           setRequiresLink(true);
           
@@ -99,8 +71,6 @@ export const TelegramLoginButton = ({
             type: 'info',
             duration: 5000,
           });
-        } else {
-          throw new Error(data.message || 'Authentication failed');
         }
       } catch (error: any) {
         console.error('❌ Telegram authentication error:', error);

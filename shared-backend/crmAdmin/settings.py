@@ -10,6 +10,8 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import hashlib
+import hmac
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -327,7 +329,12 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 
 # Telegram Bot Integration Settings
 TG_BOT_TOKEN = os.getenv('TG_BOT_TOKEN', '')
-TG_WEBHOOK_SECRET = os.getenv('TG_WEBHOOK_SECRET', '')
+# Telegram sends this with every update, which proves that it comes from there. Without one in the
+# environment, it's derived from the bot's token.
+TG_WEBHOOK_SECRET = os.getenv('TG_WEBHOOK_SECRET') or (
+    TG_BOT_TOKEN and hmac.new(TG_BOT_TOKEN.encode(), b'webhook', hashlib.sha256).hexdigest()
+)
+TG_BOT_USERNAME = os.getenv('TG_BOT_USERNAME', 'LeadGrid_bot')
 
 # Django Channels Configuration (WebSocket support for video calls)
 ASGI_APPLICATION = 'crmAdmin.asgi.application'

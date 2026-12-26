@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.Deal
 import too.good.crm.data.model.PipelineStage
 import too.good.crm.data.model.ActivityListItem
@@ -66,64 +67,49 @@ fun DealDetailScreen(
     // Load deal details
     LaunchedEffect(dealId) {
         isLoading = true
-        when (val result = repository.getDeal(dealId)) {
-            is NetworkResult.Success -> {
-                deal = result.data
-                // Load pipeline stages
-                result.data.pipelineId?.let { pipelineId ->
-                    when (val stagesResult = repository.getPipelineStages(pipelineId)) {
-                        is NetworkResult.Success -> stages = stagesResult.data
-                        else -> {}
-                    }
-                }
-                isLoading = false
-            }
-            is NetworkResult.Error -> {
-                error = result.message
-                isLoading = false
-            }
-            is NetworkResult.Exception -> {
-                error = result.exception.message
-                isLoading = false
-            }
-        }
+        repository.getDeal(dealId).fold(
+            onSuccess = {
+                deal = it
+                // The dialog for moving the deal isn't available without the stages
+                stages = it.pipelineId?.let { id -> repository.getPipelineStages(id) }
+                    ?.fold(onSuccess = { list -> list }, onFailure = { emptyList() })
+                    .orEmpty()
+            },
+            onFailure = { error = it }
+        )
+        isLoading = false
     }
     
-    // Load activities
-    LaunchedEffect(dealId) {
+    suspend fun loadActivities(onFailure: suspend (String) -> Unit) {
         isActivitiesLoading = true
-        when (val result = activityRepository.getDealActivities(dealId)) {
-            is NetworkResult.Success -> {
-                activities = result.data.results
-                isActivitiesLoading = false
-            }
-            is NetworkResult.Error -> {
-                isActivitiesLoading = false
-            }
-            is NetworkResult.Exception -> {
-                isActivitiesLoading = false
-            }
-        }
+        val result = activityRepository.getDealActivities(dealId)
+        isActivitiesLoading = false
+        result.fold(onSuccess = { activities = it.results }, onFailure = { onFailure(it) })
+    }
+    
+    LaunchedEffect(dealId) {
+        loadActivities(onFailure = {})
     }
     
     // Function to refresh activities
     fun refreshActivities() {
         scope.launch {
-            isActivitiesLoading = true
-            when (val result = activityRepository.getDealActivities(dealId)) {
-                is NetworkResult.Success -> {
-                    activities = result.data.results
-                    isActivitiesLoading = false
-                }
-                is NetworkResult.Error -> {
-                    isActivitiesLoading = false
-                    snackbarHostState.showSnackbar("Failed to load activities")
-                }
-                is NetworkResult.Exception -> {
-                    isActivitiesLoading = false
-                    snackbarHostState.showSnackbar("Network error")
-                }
-            }
+            loadActivities(onFailure = { snackbarHostState.showSnackbar(it) })
+        }
+    }
+    
+    // Change the deal, then close the dialog and show the result
+    fun changeDeal(successMessage: String, closeDialog: () -> Unit, call: suspend () -> NetworkResult<Deal>) {
+        scope.launch {
+            val result = call()
+            closeDialog()
+            result.fold(
+                onSuccess = {
+                    deal = it
+                    snackbarHostState.showSnackbar(successMessage)
+                },
+                onFailure = { snackbarHostState.showSnackbar(it) }
+            )
         }
     }
     
@@ -221,20 +207,12 @@ fun DealDetailScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            when (repository.deleteDeal(dealId)) {
-                                is NetworkResult.Success -> {
-                                    showDeleteDialog = false
-                                    onBack()
-                                }
-                                is NetworkResult.Error -> {
-                                    showDeleteDialog = false
-                                    snackbarHostState.showSnackbar("Failed to delete deal")
-                                }
-                                is NetworkResult.Exception -> {
-                                    showDeleteDialog = false
-                                    snackbarHostState.showSnackbar("Network error")
-                                }
-                            }
+                            val result = repository.deleteDeal(dealId)
+                            showDeleteDialog = false
+                            result.fold(
+                                onSuccess = { onBack() },
+                                onFailure = { snackbarHostState.showSnackbar(it) }
+                            )
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -300,26 +278,8 @@ fun DealDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        scope.launch {
-                            when (repository.moveDealStage(dealId, selectedStageId)) {
-                                is NetworkResult.Success -> {
-                                    showStageDialog = false
-                                    // Reload deal
-                                    when (val result = repository.getDeal(dealId)) {
-                                        is NetworkResult.Success -> deal = result.data
-                                        else -> {}
-                                    }
-                                    snackbarHostState.showSnackbar("Deal moved successfully")
-                                }
-                                is NetworkResult.Error -> {
-                                    showStageDialog = false
-                                    snackbarHostState.showSnackbar("Failed to move deal")
-                                }
-                                is NetworkResult.Exception -> {
-                                    showStageDialog = false
-                                    snackbarHostState.showSnackbar("Network error")
-                                }
-                            }
+                        changeDeal("Deal moved successfully", closeDialog = { showStageDialog = false }) {
+                            repository.moveDealStage(dealId, selectedStageId)
                         }
                     }
                 ) {
@@ -343,25 +303,8 @@ fun DealDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        scope.launch {
-                            when (repository.winDeal(dealId)) {
-                                is NetworkResult.Success -> {
-                                    showWonDialog = false
-                                    when (val result = repository.getDeal(dealId)) {
-                                        is NetworkResult.Success -> deal = result.data
-                                        else -> {}
-                                    }
-                                    snackbarHostState.showSnackbar("Deal marked as won!")
-                                }
-                                is NetworkResult.Error -> {
-                                    showWonDialog = false
-                                    snackbarHostState.showSnackbar("Failed to mark deal as won")
-                                }
-                                is NetworkResult.Exception -> {
-                                    showWonDialog = false
-                                    snackbarHostState.showSnackbar("Network error")
-                                }
-                            }
+                        changeDeal("Deal marked as won!", closeDialog = { showWonDialog = false }) {
+                            repository.winDeal(dealId)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -399,26 +342,8 @@ fun DealDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        scope.launch {
-                            when (repository.loseDeal(dealId, lossReason.ifBlank { null })) {
-                                is NetworkResult.Success -> {
-                                    showLoseDialog = false
-                                    lossReason = ""
-                                    when (val result = repository.getDeal(dealId)) {
-                                        is NetworkResult.Success -> deal = result.data
-                                        else -> {}
-                                    }
-                                    snackbarHostState.showSnackbar("Deal marked as lost")
-                                }
-                                is NetworkResult.Error -> {
-                                    showLoseDialog = false
-                                    snackbarHostState.showSnackbar("Failed to mark deal as lost")
-                                }
-                                is NetworkResult.Exception -> {
-                                    showLoseDialog = false
-                                    snackbarHostState.showSnackbar("Network error")
-                                }
-                            }
+                        changeDeal("Deal marked as lost", closeDialog = { showLoseDialog = false }) {
+                            repository.loseDeal(dealId, lossReason.ifBlank { null })
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -449,22 +374,16 @@ fun DealDetailScreen(
             onSave = { activityRequest ->
                 scope.launch {
                     isCreatingActivity = true
-                    when (activityRepository.createActivity(activityRequest)) {
-                        is NetworkResult.Success -> {
+                    val result = activityRepository.createActivity(activityRequest)
+                    isCreatingActivity = false
+                    result.fold(
+                        onSuccess = {
                             showActivityDialog = false
-                            isCreatingActivity = false
                             refreshActivities()
                             snackbarHostState.showSnackbar("Activity logged successfully")
-                        }
-                        is NetworkResult.Error -> {
-                            isCreatingActivity = false
-                            snackbarHostState.showSnackbar("Failed to log activity")
-                        }
-                        is NetworkResult.Exception -> {
-                            isCreatingActivity = false
-                            snackbarHostState.showSnackbar("Network error")
-                        }
-                    }
+                        },
+                        onFailure = { snackbarHostState.showSnackbar(it) }
+                    )
                 }
             },
             isLoading = isCreatingActivity
@@ -541,11 +460,13 @@ private fun DealDetailContent(
                     )
                     
                     // Deal Code
-                    Text(
-                        text = deal.code,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DesignTokens.Colors.OnSurfaceVariant
-                    )
+                    deal.code?.let { code ->
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DesignTokens.Colors.OnSurfaceVariant
+                        )
+                    }
                     
                     // Status and Stage Badges
                     Row(

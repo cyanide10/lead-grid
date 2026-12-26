@@ -47,8 +47,6 @@ const CustomSelect = ({
       return;
     }
     selectingRef.current = optionValue;
-    console.log('[CustomSelect] handleSelect called with:', optionValue);
-    console.log('[CustomSelect] Calling onChange with:', optionValue);
     onChange(optionValue);
     setIsOpen(false);
     // Reset after a short delay
@@ -180,7 +178,6 @@ const CustomSelect = ({
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      console.log('Option clicked:', option.value, option.label);
                       handleSelect(option.value);
                     }}
                     onMouseDown={(e) => {

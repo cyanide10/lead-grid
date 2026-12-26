@@ -6,6 +6,8 @@ import logging
 from typing import Optional, List, Dict, Any
 from crmApp.models import Deal, Pipeline, PipelineStage, Customer, Employee
 from crmApp.serializers import DealSerializer, DealListSerializer
+from crmApp.services import sales_pipeline
+from crmApp.utils.queries import count_by
 
 logger = logging.getLogger(__name__)
 
@@ -141,47 +143,34 @@ def register_deal_tools(mcp):
             except Customer.DoesNotExist:
                 return {"error": f"Customer {customer_id} not found"}
             
-            # Get or create default pipeline
             if pipeline_id:
                 pipeline = Pipeline.objects.get(id=pipeline_id, organization_id=org_id)
             else:
-                pipeline = Pipeline.objects.filter(
-                    organization_id=org_id,
-                    is_active=True
-                ).order_by('-is_default', '-created_at').first()
-                
+                pipeline = sales_pipeline.get_default_pipeline(org_id)
                 if not pipeline:
                     return {"error": "No active pipeline found. Please create a pipeline first."}
             
-            # Get stage
-            if stage_id:
-                stage = PipelineStage.objects.get(id=stage_id, pipeline=pipeline)
-            else:
-                stage = PipelineStage.objects.filter(pipeline=pipeline).order_by('order').first()
-                if not stage:
-                    return {"error": "No stages found in pipeline"}
+            stage = PipelineStage.objects.get(id=stage_id, pipeline=pipeline) if stage_id else pipeline.stages.first()
+            if not stage:
+                return {"error": "No stages found in pipeline"}
             
-            deal_data = {
-                'organization_id': org_id,
-                'customer': customer,
-                'pipeline': pipeline,
-                'stage': stage,
-                'title': title,
-                'value': value,
-                'description': description or '',
-                'priority': priority,
-                'probability': stage.probability,
-                'status': 'active'
-            }
-            
+            employee = None
             if assigned_to:
                 try:
                     employee = Employee.objects.get(id=assigned_to, organization_id=org_id)
-                    deal_data['assigned_to'] = employee
                 except Employee.DoesNotExist:
                     return {"error": f"Employee {assigned_to} not found"}
             
-            deal = Deal.objects.create(**deal_data)
+            deal = sales_pipeline.create_deal(
+                customer.organization,
+                stage=stage,
+                customer=customer,
+                title=title,
+                value=value,
+                description=description or '',
+                priority=priority,
+                assigned_to=employee
+            )
             serializer = DealSerializer(deal)
             
             return {
@@ -206,18 +195,7 @@ def register_deal_tools(mcp):
             deal = Deal.objects.get(id=deal_id, organization_id=org_id)
             stage = PipelineStage.objects.get(id=stage_id, pipeline=deal.pipeline)
             
-            deal.stage = stage
-            deal.probability = stage.probability
-            
-            # Handle closed-won
-            if stage.is_closed_won:
-                from django.utils import timezone
-                deal.is_won = True
-                deal.is_lost = False
-                deal.actual_close_date = timezone.now().date()
-                deal.status = 'closed'
-            
-            deal.save()
+            sales_pipeline.move_deal(deal, stage)
             serializer = DealSerializer(deal)
             
             return {
@@ -228,7 +206,7 @@ def register_deal_tools(mcp):
             
         except PermissionError as e:
             return {"error": str(e)}
-        except (Deal.DoesNotExist, PipelineStage.DoesNotExist) as e:
+        except (Deal.DoesNotExist, PipelineStage.DoesNotExist):
             return {"error": "Deal or stage not found"}
         except Exception as e:
             logger.error(f"Error moving deal: {str(e)}", exc_info=True)
@@ -241,18 +219,13 @@ def register_deal_tools(mcp):
             mcp.check_permission('deal', 'update')
             org_id = mcp.get_organization_id()
             
-            from django.utils import timezone
             deal = Deal.objects.get(id=deal_id, organization_id=org_id)
-            deal.is_won = True
-            deal.is_lost = False
-            deal.actual_close_date = timezone.now().date()
-            deal.status = 'closed'
-            deal.save()
+            sales_pipeline.close_deal(deal, won=True)
             
             serializer = DealSerializer(deal)
             return {
                 "success": True,
-                "message": f"Deal marked as won",
+                "message": "Deal marked as won",
                 "deal": serializer.data
             }
             
@@ -270,14 +243,8 @@ def register_deal_tools(mcp):
             mcp.check_permission('deal', 'update')
             org_id = mcp.get_organization_id()
             
-            from django.utils import timezone
             deal = Deal.objects.get(id=deal_id, organization_id=org_id)
-            deal.is_won = False
-            deal.is_lost = True
-            deal.lost_reason = reason or ''
-            deal.actual_close_date = timezone.now().date()
-            deal.status = 'closed'
-            deal.save()
+            sales_pipeline.close_deal(deal, won=False, lost_reason=reason)
             
             serializer = DealSerializer(deal)
             return {
@@ -311,12 +278,7 @@ def register_deal_tools(mcp):
                 'won': queryset.filter(is_won=True).count(),
                 'lost': queryset.filter(is_lost=True).count(),
                 'open': queryset.filter(is_won=False, is_lost=False).count(),
-                'by_priority': {
-                    'low': queryset.filter(priority='low').count(),
-                    'medium': queryset.filter(priority='medium').count(),
-                    'high': queryset.filter(priority='high').count(),
-                    'urgent': queryset.filter(priority='urgent').count(),
-                }
+                'by_priority': count_by(queryset, 'priority')
             }
             
             return stats

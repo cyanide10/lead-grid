@@ -1,7 +1,8 @@
 """
 Employee management models.
 """
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 from .base import TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, StatusMixin
 
 
@@ -24,6 +25,8 @@ class Employee(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Stat
         ('on-leave', 'On Leave'),
         ('terminated', 'Terminated'),
     ]
+    LEFT_STATUSES = ('inactive', 'terminated')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     
     organization = models.ForeignKey('Organization', on_delete=models.CASCADE, related_name='employees')
     user = models.ForeignKey('User', on_delete=models.SET_NULL, null=True, blank=True, related_name='employee_profiles')
@@ -79,11 +82,12 @@ class Employee(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Stat
     @property
     def full_name(self):
         """Return the employee's full name."""
-        return f"{self.first_name} {self.last_name}"
+        return f"{self.first_name} {self.last_name}".strip()
     
     def save(self, *args, **kwargs):
         """
-        Override save to validate single active employee constraint.
+        Override save to validate single active employee constraint, and to end
+        the user's access to the organization when they leave, until they come back.
         Note: UserProfile is NOT auto-created here. It should only be created
         when a vendor explicitly assigns an employee through the proper workflow.
         """
@@ -101,4 +105,24 @@ class Employee(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Stat
                     "multiple organizations simultaneously."
                 )
         
-        super().save(*args, **kwargs)
+        old_status = Employee.objects.filter(pk=self.pk).values_list('status', flat=True).first()
+        has_left = self.status in self.LEFT_STATUSES
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if self.user and (has_left or old_status in self.LEFT_STATUSES):
+                self._set_access(not has_left)
+    
+    def _set_access(self, is_allowed):
+        """Switch the user's employee profile and membership on or off. Owners keep their membership."""
+        now = timezone.now()
+        self.user.user_profiles.filter(organization=self.organization, profile_type='employee').update(
+            status='active' if is_allowed else 'inactive',
+            deactivated_at=None if is_allowed else now
+        )
+        if not self.user.user_profiles.filter(
+            organization=self.organization, profile_type='vendor', status='active'
+        ).exists():
+            self.user.user_organizations.filter(organization=self.organization, is_owner=False).update(
+                is_active=is_allowed,
+                left_at=None if is_allowed else now
+            )

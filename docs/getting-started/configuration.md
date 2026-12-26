@@ -10,7 +10,8 @@ Settings are read from `shared-backend/.env`, which is ignored by git. All of th
 | `CORS_EXTRA_ORIGINS` | empty | Extra allowed web origins, comma-separated |
 | `GEMINI_API_KEY` | empty | AI assistant (web, Android and Telegram) |
 | `TG_BOT_TOKEN` | empty | Telegram bot token from BotFather |
-| `TG_WEBHOOK_SECRET` | empty | Sent to Telegram by the setup script; the backend doesn't check it yet |
+| `TG_BOT_USERNAME` | `LeadGrid_bot` | The bot's name, for account links |
+| `TG_WEBHOOK_SECRET` | derived from the bot token | Proves that messages come from Telegram. Letters, digits, `_` and `-` only. After changing it, run `setup_telegram_webhook.py` |
 | `BACKEND_URL` | `http://localhost:8000` | Public address, read only by `setup_telegram_webhook.py` |
 | `PUSHER_APP_ID`, `PUSHER_KEY`, `PUSHER_SECRET` | hard-coded | Real-time events. Set your own; see the warning below |
 | `PUSHER_CLUSTER` | `ap2` | Pusher region |
@@ -20,12 +21,10 @@ Settings are read from `shared-backend/.env`, which is ignored by git. All of th
 | `JITSI_SERVER` | `8x8.vc` | 8x8 server domain |
 | `JITSI_USE_PUBLIC_SERVER` | `false` | `true` forces `meet.jit.si` |
 | `LINEAR_API_KEY` | empty | Linear issue sync |
-| `LINEAR_WEBHOOK_SECRET` | empty | Verifies Linear webhooks. If empty, verification is skipped |
+| `LINEAR_WEBHOOK_SECRET` | empty | Verifies Linear webhooks. If empty, they are refused |
 | `LINEAR_TEAM_ID` | hard-coded ID | Fallback Linear team. Set your own |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | empty | SMS codes for phone verification. If missing, messages are only logged |
 | `MCP_SERVER_TITLE`, `MCP_SERVER_INSTRUCTIONS`, `MCP_SERVER_VERSION` | set | Read into settings |
-
-`TG_BOT_USERNAME` (default `LeadGrid_bot`) is looked up in Django settings, not in the environment. To change it, add it to `crmAdmin/settings.py`.
 
 > **Rotate the Pusher credentials.** A working-looking key and secret are committed as defaults in `crmAdmin/settings.py`, and they remain in git history. Create new ones in Pusher and supply them through the environment.
 
@@ -43,12 +42,9 @@ Optional file: `web-frontend/.env`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `VITE_API_BASE_URL` | empty | Backend address **without** `/api`. Empty means same origin, which uses the dev proxy |
-| `VITE_API_URL` | unset | Used only by the AI chat service |
-| `VITE_WS_BASE_URL` | `ws://localhost:8000` | WebSocket address for call notifications |
+| `VITE_WS_BASE_URL` | the backend's address | WebSocket address for call notifications |
 | `VITE_PUSHER_KEY` | hard-coded | Public Pusher key; must match the backend |
 | `VITE_PUSHER_CLUSTER` | `ap2` | Pusher region |
-
-`.env.example` defines `VITE_PUSHER_KEY` twice. The second entry is a placeholder and wins, so remove it if you copy the file.
 
 ## Android app
 

@@ -1,12 +1,17 @@
 """
 User permissions and context ViewSet
 """
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 
+from collections import defaultdict
+
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from crmApp.models import Employee, Organization
 from crmApp.utils import PermissionChecker
+from crmApp.utils.queries import find_by_id
 
 
 class UserContextViewSet(viewsets.ViewSet):
@@ -27,66 +32,55 @@ class UserContextViewSet(viewsets.ViewSet):
         Returns:
             {
                 "organization_id": 1,
+                "organization_name": "Acme",
                 "is_owner": false,
                 "is_employee": true,
                 "role": "Support",
+                "role_id": 2,
                 "permissions": [
-                    "customer.read",
                     "customer.create",
+                    "customer.read",
                     "deal.read"
                 ],
                 "grouped_permissions": {
-                    "customer": ["read", "create"],
+                    "customer": ["create", "read"],
                     "deal": ["read"]
                 }
             }
         """
         organization_id = request.query_params.get('organization')
-        
         if not organization_id:
             return Response(
                 {'error': 'organization parameter is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        from crmApp.models import Organization, Employee
-        
-        try:
-            organization = Organization.objects.get(id=organization_id)
-        except Organization.DoesNotExist:
-            return Response(
-                {'error': 'Organization not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+        organization = find_by_id(Organization.objects, organization_id)
+        if not organization:
+            return self._organization_not_found()
         
         checker = PermissionChecker(request.user, organization)
         permissions = checker.get_all_permissions()
+        grouped_permissions = defaultdict(list)
+        for permission in permissions:
+            resource, name = permission.split('.', 1)
+            grouped_permissions[resource].append(name)
         
-        # Group permissions by resource
-        grouped = {}
-        for perm in permissions:
-            if '.' in perm:
-                resource, action = perm.split('.', 1)
-                if resource not in grouped:
-                    grouped[resource] = []
-                grouped[resource].append(action)
-        
-        # Get employee info
         employee = Employee.objects.filter(
             user=request.user,
             organization=organization,
             status='active'
         ).select_related('role').first()
+        role = employee.role if employee else None
         
         return Response({
             'organization_id': organization.id,
             'organization_name': organization.name,
             'is_owner': checker.is_owner(),
             'is_employee': employee is not None,
-            'role': employee.role.name if employee and employee.role else None,
-            'role_id': employee.role.id if employee and employee.role else None,
+            'role': role.name if role else None,
+            'role_id': role.id if role else None,
             'permissions': permissions,
-            'grouped_permissions': grouped,
+            'grouped_permissions': grouped_permissions,
         })
     
     @action(detail=False, methods=['post'])
@@ -124,53 +118,33 @@ class UserContextViewSet(viewsets.ViewSet):
             }
         """
         organization_id = request.data.get('organization')
-        
         if not organization_id:
-            return Response(
-                {'error': 'organization is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        from crmApp.models import Organization
-        
-        try:
-            organization = Organization.objects.get(id=organization_id)
-        except Organization.DoesNotExist:
-            return Response(
-                {'error': 'Organization not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({'error': 'organization is required'}, status=status.HTTP_400_BAD_REQUEST)
+        organization = find_by_id(Organization.objects, organization_id)
+        if not organization:
+            return self._organization_not_found()
         
         checker = PermissionChecker(request.user, organization)
         
-        # Check single permission
         resource = request.data.get('resource')
-        action = request.data.get('action')
-        
-        if resource and action:
-            has_perm = checker.has_permission(resource, action)
+        name = request.data.get('action')
+        if resource and name:
             return Response({
-                'has_permission': has_perm,
-                'permission': f'{resource}.{action}'
+                'has_permission': checker.has_permission(resource, name),
+                'permission': f'{resource}.{name}'
             })
         
-        # Check multiple permissions
         permissions = request.data.get('permissions', [])
-        
         if not permissions:
             return Response(
                 {'error': 'Either resource+action or permissions array is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        result = {}
-        for perm in permissions:
-            if '.' in perm:
-                res, act = perm.split('.', 1)
-                result[perm] = checker.has_permission(res, act)
-            else:
-                result[perm] = False
-        
         return Response({
-            'permissions_check': result
+            'permissions_check': {
+                permission: checker.has_any_permission([permission]) for permission in permissions
+            }
         })
+    
+    def _organization_not_found(self):
+        return Response({'error': 'Organization not found'}, status=status.HTTP_404_NOT_FOUND)

@@ -2,15 +2,31 @@
 Custom exception handlers for CRM API
 """
 
+from functools import wraps
+from http import HTTPStatus
+
+from rest_framework import exceptions
 from rest_framework.views import exception_handler
 from rest_framework.response import Response
 from rest_framework import status
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import PermissionDenied, ValidationError as DjangoValidationError
 from django.http import Http404
 from django.db import IntegrityError
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+class RequestError(exceptions.APIException):
+    """
+    Raise it in a view to answer a request with an error, titled with the name of
+    its status: {"error": "Not Found", "details": details}
+    """
+    
+    def __init__(self, status_code, details):
+        super().__init__(details)
+        self.status_code = status_code
+        self.details = details
 
 
 def custom_exception_handler(exc, context):
@@ -26,6 +42,10 @@ def custom_exception_handler(exc, context):
     """
     # Call REST framework's default exception handler first
     response = exception_handler(exc, context)
+    
+    if isinstance(exc, RequestError):
+        data = {'error': HTTPStatus(exc.status_code).phrase, 'details': exc.details}
+        return Response(data, status=exc.status_code)
     
     # Handle Django ValidationError
     if isinstance(exc, DjangoValidationError):
@@ -57,8 +77,10 @@ def custom_exception_handler(exc, context):
     
     # If response is available, format it consistently
     if response is not None:
+        # A ValidationError with only a text has a list
+        detail = response.data.get('detail', 'An error occurred') if isinstance(response.data, dict) else 'An error occurred'
         custom_response_data = {
-            'error': response.data.get('detail', 'An error occurred'),
+            'error': detail,
             'details': response.data,
             'status_code': response.status_code
         }
@@ -73,6 +95,39 @@ def custom_exception_handler(exc, context):
         )
     
     return response
+
+
+def handle_unexpected_errors(error='Internal Server Error', details='{e}'):
+    """
+    Decorator for views: answer an unexpected error with JSON instead of Django's HTML page.
+
+    Errors that tell the client something, like 'not found' or 'permission
+    denied', are left to custom_exception_handler.
+
+    Args:
+        error, details: The fields of the response, which has status 500.
+            '{e}' stands for the error message. Pass None to leave out the details.
+
+    Usage:
+        @action(detail=True, methods=['post'])
+        @handle_unexpected_errors()
+        def complete(self, request, pk=None):
+    """
+    def decorate(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            try:
+                return view(*args, **kwargs)
+            except (exceptions.APIException, Http404, PermissionDenied):
+                raise
+            except Exception as e:
+                logger.error(f"{view.__qualname__} failed: {e}", exc_info=True)
+                body = {'error': error.format(e=e)}
+                if details is not None:
+                    body['details'] = details.format(e=e)
+                return Response(body, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return wrapper
+    return decorate
 
 
 class APIException(Exception):
