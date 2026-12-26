@@ -6,7 +6,7 @@ The bot gives users the [AI assistant](ai-assistant.md) in a private Telegram ch
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
 2. Set `TG_BOT_TOKEN` in `shared-backend/.env`.
-3. If the bot isn't called `LeadGrid_bot`, add `TG_BOT_USERNAME = "your_bot"` to `crmAdmin/settings.py`. Account links use it.
+3. If the bot isn't called `LeadGrid_bot`, set `TG_BOT_USERNAME` in `.env` too. Account links use it.
 4. Start the backend, then choose one of the options below.
 
 ### Local development: polling
@@ -27,6 +27,10 @@ Set `BACKEND_URL` in `.env` to the public HTTPS address (an ngrok address works)
 python setup_telegram_webhook.py
 ```
 
+Telegram then sends a secret with every message, and the backend refuses messages without it. The secret is `TG_WEBHOOK_SECRET`, or if that isn't set, one derived from the bot token. Run the script again after changing either.
+
+> A webhook that was set before 2026-12-27 doesn't send the right secret. Run the script once, or the bot won't answer.
+
 ### Check or remove the webhook
 
 ```powershell
@@ -45,8 +49,8 @@ These need `TG_BOT_TOKEN` set in the current terminal.
 |---|---|
 | Link from the web app | `/api/telegram/generate-link/` returns a `t.me` link and a 6-character code, both valid for 5 minutes |
 | Email and password | Send `/start` or `/login <email>`, then the password |
-| Phone number | A code is sent by SMS and confirmed at `/verify-telegram`. Needs Twilio |
-| Telegram Login Widget | `/api/telegram/auth/` and `/api/telegram/link/` |
+| Phone number | A code is sent by SMS and confirmed at `/verify-telegram`, with 5 tries per code. Needs Twilio |
+| Telegram Login Widget | `/api/telegram/auth/` and `/api/telegram/link/`. Need `TG_BOT_TOKEN`, to check that the sign-in is real |
 
 ## Commands
 
@@ -71,10 +75,7 @@ Anything else goes to the assistant.
 | `services/telegram_service.py` | Telegram Bot API client |
 | `services/telegram_auth_service.py`, `telegram_rbac_service.py` | Sign-in and permissions |
 
-## Security gaps
+## Security
 
-- The webhook doesn't check the secret token, so anyone who knows the address can send fake messages.
-- `/api/telegram/webhook/set/` and `/api/telegram/webhook/info/` need no login.
+- Only administrators (staff users) can use `/api/telegram/webhook/set/` and `/api/telegram/webhook/info/`.
 - Signing in with a password leaves it in the Telegram chat history. Prefer the link.
-
-See [Known issues](../known-issues.md).

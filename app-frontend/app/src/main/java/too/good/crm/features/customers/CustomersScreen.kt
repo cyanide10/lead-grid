@@ -33,7 +33,7 @@ import too.good.crm.ui.utils.*
 import too.good.crm.ui.video.VideoCallHelper
 import too.good.crm.ui.video.VideoCallPermissionHandler
 import too.good.crm.utils.LogoutHandler
-import too.good.crm.data.models.CallType
+import too.good.crm.data.model.CallType
 import too.good.crm.data.Resource
 import android.widget.Toast
 import kotlinx.coroutines.launch
@@ -164,23 +164,10 @@ fun CustomersScreen(
             activeProfile = profileState.activeProfile,
             isSwitchingProfile = profileState.isSwitching,
             onProfileSelected = { profile ->
-                profileViewModel.switchProfile(
-                    profileId = profile.id,
-                    onSuccess = { user ->
-                        val primaryProfile = user.primaryProfile ?: profile
-                        val newMode = when (primaryProfile.profileType) {
-                            "vendor", "employee" -> ActiveMode.VENDOR
-                            else -> ActiveMode.CLIENT
-                        }
-                        UserSession.activeMode = newMode
-                        activeMode = newMode
-                        when (primaryProfile.profileType) {
-                            "customer" -> onNavigate("client-dashboard")
-                            else -> onNavigate("dashboard")
-                        }
-                    },
-                    onError = { }
-                )
+                profileViewModel.switchProfile(profile.id) {
+                    activeMode = UserSession.activeMode
+                    onNavigate(UserSession.homeRoute)
+                }
             },
             title = "Customers",
             activeMode = activeMode,
@@ -478,7 +465,8 @@ fun ResponsiveCustomerCard(
             val (text, color) = when (customer.status) {
                 CustomerStatus.ACTIVE -> "Active" to DesignTokens.Colors.Success
                 CustomerStatus.INACTIVE -> "Inactive" to DesignTokens.Colors.OnSurfaceVariant
-                CustomerStatus.PENDING -> "Pending" to DesignTokens.Colors.Warning
+                CustomerStatus.PROSPECT -> "Prospect" to DesignTokens.Colors.Warning
+                CustomerStatus.VIP -> "VIP" to DesignTokens.Colors.Primary
             }
             StatusBadge(text = text, color = color)
         }
@@ -659,21 +647,17 @@ fun CustomerCallButton(
             coroutineScope.launch {
                 // Try calling by userId first if available, otherwise by email
                 val result = if (userId != null) {
-                    android.util.Log.d("CustomerCallButton", "Calling by userId: $userId")
                     VideoCallHelper.initiateCall(
                         recipientId = userId,
                         callType = CallType.VIDEO
                     )
                 } else {
-                    android.util.Log.d("CustomerCallButton", "Calling by email: $email")
                     VideoCallHelper.initiateCallByEmail(
                         email = email,
                         callType = CallType.VIDEO
                     )
                 }
                 isInitiatingCall = false
-                
-                android.util.Log.d("CustomerCallButton", "Call result: ${if (result is Resource.Success) "Success - Call ID: ${result.data?.id}" else "Error"}")
                 
                 if (result is Resource.Error) {
                     Toast.makeText(
@@ -778,7 +762,8 @@ fun CustomerCard(customer: Customer) {
                     val (text, color) = when (customer.status) {
                         CustomerStatus.ACTIVE -> "Active" to DesignTokens.Colors.Success
                         CustomerStatus.INACTIVE -> "Inactive" to DesignTokens.Colors.OnSurfaceVariant
-                        CustomerStatus.PENDING -> "Pending" to DesignTokens.Colors.Warning
+                        CustomerStatus.PROSPECT -> "Prospect" to DesignTokens.Colors.Warning
+                        CustomerStatus.VIP -> "VIP" to DesignTokens.Colors.Primary
                     }
                     StatusBadge(text = text, color = color)
                 }

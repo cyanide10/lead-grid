@@ -5,8 +5,9 @@ Provides tools for lead operations with RBAC
 
 import logging
 from typing import Optional, List, Dict, Any
-from crmApp.models import Lead, Employee, PipelineStage, LeadStageHistory
+from crmApp.models import Lead, Employee, Organization, PipelineStage, LeadStageHistory
 from crmApp.serializers import LeadSerializer, LeadListSerializer
+from crmApp.services import sales_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +151,6 @@ def register_lead_tools(mcp):
                 return {"error": "No organization context found"}
             
             lead_data = {
-                'organization_id': org_id,
                 'name': name,
                 'email': email,
                 'phone': phone,
@@ -170,7 +170,11 @@ def register_lead_tools(mcp):
                 except Employee.DoesNotExist:
                     return {"error": f"Employee {assigned_to} not found in your organization"}
             
-            lead = Lead.objects.create(**lead_data)
+            lead = sales_pipeline.create_lead(
+                Organization.objects.get(id=org_id),
+                user=mcp.get_user_id(),
+                **lead_data
+            )
             serializer = LeadSerializer(lead)
             
             logger.info(f"Created lead {lead.id} in org {org_id}")
@@ -480,30 +484,7 @@ def register_lead_tools(mcp):
             # Store previous stage for history
             previous_stage = lead.stage
             
-            # Update lead stage
-            lead.stage = new_stage
-            lead.save()
-            
-            # Create stage history entry
-            try:
-                employee = Employee.objects.get(user_id=user_id, organization_id=org_id)
-                LeadStageHistory.objects.create(
-                    lead=lead,
-                    organization_id=org_id,
-                    stage=new_stage,
-                    previous_stage=previous_stage,
-                    changed_by=employee,
-                    notes=notes
-                )
-            except Employee.DoesNotExist:
-                # If employee not found, still create history without changed_by
-                LeadStageHistory.objects.create(
-                    lead=lead,
-                    organization_id=org_id,
-                    stage=new_stage,
-                    previous_stage=previous_stage,
-                    notes=notes
-                )
+            sales_pipeline.move_lead(lead, new_stage, user=user_id, notes=notes)
             
             serializer = LeadSerializer(lead)
             prev_stage_name = previous_stage.name if previous_stage else 'None'

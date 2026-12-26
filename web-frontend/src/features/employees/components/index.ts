@@ -1,6 +1,7 @@
 /**
  * Employee Components
  */
+export { EmployeeDialogs } from './EmployeeDialogs';
 export { EmployeesPageContent } from './EmployeesPageContent';
 export { EmployeesPageLoading } from './EmployeesPageLoading';
 export { default as EmployeeTable } from './EmployeeTable';

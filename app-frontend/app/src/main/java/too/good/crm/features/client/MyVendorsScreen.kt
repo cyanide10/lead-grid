@@ -29,7 +29,7 @@ import too.good.crm.ui.theme.DesignTokens
 import too.good.crm.ui.video.VideoCallHelper
 import too.good.crm.ui.video.VideoCallPermissionHandler
 import too.good.crm.utils.LogoutHandler
-import too.good.crm.data.models.CallType
+import too.good.crm.data.model.CallType
 import too.good.crm.data.Resource
 import android.widget.Toast
 import kotlinx.coroutines.launch
@@ -91,23 +91,10 @@ fun MyVendorsScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         onModeChanged = { newMode ->
             activeMode = newMode
@@ -180,8 +167,7 @@ fun MyVendorsScreen(
                 VendorStatCard(
                     modifier = Modifier.weight(1f),
                     title = "Orders",
-                    value = uiState.stats?.totalOrders?.toString() 
-                        ?: filteredVendors.sumOf { it.totalOrders ?: 0 }.toString(),
+                    value = filteredVendors.sumOf { it.totalOrders ?: 0 }.toString(),
                     color = DesignTokens.Colors.Info
                 )
             }

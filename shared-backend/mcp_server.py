@@ -4,9 +4,7 @@ Provides AI assistant tools for Gemini integration
 """
 
 import os
-import sys
 import django
-import asyncio
 from typing import Optional, Dict, Any, List, Callable
 from contextvars import ContextVar
 import logging
@@ -16,7 +14,6 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'crmAdmin.settings')
 django.setup()
 
 from fastmcp import FastMCP
-from django.contrib.auth import get_user_model
 
 # Import tool modules
 from mcp_tools.customer_tools import register_customer_tools

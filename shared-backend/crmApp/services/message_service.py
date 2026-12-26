@@ -1,322 +1,187 @@
 """
-Message Service
-Handles business logic for sending messages between users
+Messages between users, and the conversations that they form.
 """
 
-from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
-from django.db import models
-from crmApp.models import Message, Conversation, Organization
-from typing import Optional, List, Dict
+from rest_framework.exceptions import PermissionDenied
 
-User = get_user_model()
+from crmApp.models import Conversation, Message, User, UserProfile
+from crmApp.services.pusher_service import pusher_service
+from crmApp.utils.profile_context import get_active_profile_organization, get_user_active_profile
+
+
+def _between(user, other_user, field='sender', other_field='recipient'):
+    """A filter for what connects two users, in either direction."""
+    return Q(**{field: user, other_field: other_user}) | Q(**{field: other_user, other_field: user})
+
+
+def _in_active_organization(queryset, user):
+    """
+    Vendors and employees only see what belongs to their organization.
+    Customers see everything: they deal with several organizations.
+    """
+    organization = get_active_profile_organization(user)
+    return queryset.filter(organization=organization) if organization else queryset
 
 
 class MessageService:
     """Service for handling messages"""
     
+    # Reading
+    
     @staticmethod
-    def send_message(
-        sender: User,
-        recipient: User,
-        content: str,
-        subject: Optional[str] = None,
-        organization: Optional[Organization] = None,
-        related_lead=None,
-        related_deal=None,
-        related_customer=None,
-        attachments: Optional[List[Dict]] = None
-    ) -> Message:
+    def get_own_messages(user):
+        """Get the messages that the user sent or received."""
+        messages = Message.objects.filter(Q(sender=user) | Q(recipient=user))
+        return _in_active_organization(messages, user).select_related('sender', 'recipient')
+    
+    @staticmethod
+    def get_messages(user, other_user, limit=500):
+        """Get the latest messages between two users, oldest first."""
+        messages = MessageService.get_own_messages(user).filter(_between(user, other_user))
+        return list(messages.order_by('-created_at', '-id')[:limit])[::-1]
+    
+    @staticmethod
+    def get_conversations(user):
+        """Get the user's conversations, the most recent first."""
+        conversations = Conversation.objects.filter(Q(participant1=user) | Q(participant2=user))
+        return _in_active_organization(conversations, user).select_related(
+            'participant1', 'participant2', 'last_message__sender', 'last_message__recipient'
+        ).order_by('-last_message_at')
+    
+    @staticmethod
+    def get_unread_count(user):
+        return MessageService.get_own_messages(user).filter(recipient=user, is_read=False).count()
+    
+    @staticmethod
+    def mark_as_read(messages, user):
+        """Mark the messages that were sent to the user as read, and tell the senders."""
+        messages = [message for message in messages if message.recipient_id == user.id and not message.is_read]
+        if not messages:
+            return
+        
+        for message in messages:
+            message.mark_as_read()
+            pusher_service.mark_message_read(message, user)
+        
+        for sender_id, organization_id in {(message.sender_id, message.organization_id) for message in messages}:
+            conversation = Conversation.objects.filter(
+                _between(user.id, sender_id, 'participant1', 'participant2'),
+                organization=organization_id
+            ).first()
+            if conversation:
+                MessageService._store_unread_count(conversation, user)
+        pusher_service.send_unread_count_update(user, MessageService.get_unread_count(user))
+    
+    @staticmethod
+    def _store_unread_count(conversation, user):
+        """Update how many messages of a conversation the user hasn't read."""
+        conversation.update_unread_count(user, Message.objects.filter(
+            sender=conversation.get_other_participant(user),
+            recipient=user,
+            organization=conversation.organization_id,
+            is_read=False
+        ).count())
+    
+    # Sending
+    
+    @staticmethod
+    def send_message(sender, recipient, **fields):
         """
-        Send a message from one user to another
+        Send a message and show it to the recipient right away.
         
         Args:
-            sender: User sending the message
-            recipient: User receiving the message
-            content: Message content
-            subject: Optional subject
-            organization: Organization context
-            related_lead: Related lead (optional)
-            related_deal: Related deal (optional)
-            related_customer: Related customer (optional)
-            attachments: List of attachment dicts
+            fields: The other fields of the message, such as its content
         
-        Returns:
-            Created Message object
+        Raises:
+            PermissionDenied: If the sender may not write to the recipient
         """
-        # Get organization from sender's active profile if not provided
-        if not organization:
-            from crmApp.utils.profile_context import get_active_profile_organization
-            organization = get_active_profile_organization(sender)
+        organization = MessageService._get_organization(sender, recipient)
         
-        # Create message
-        message = Message.objects.create(
-            sender=sender,
-            recipient=recipient,
-            content=content,
-            subject=subject,
-            organization=organization,
-            related_lead=related_lead,
-            related_deal=related_deal,
-            related_customer=related_customer,
-            attachments=attachments or []
-        )
+        with transaction.atomic():
+            message = Message.objects.create(sender=sender, recipient=recipient, organization=organization, **fields)
+            conversation = MessageService.get_or_create_conversation(sender, recipient, organization)
+            conversation.last_message = message
+            conversation.last_message_at = message.created_at
+            conversation.save(update_fields=['last_message', 'last_message_at', 'updated_at'])
+            MessageService._store_unread_count(conversation, recipient)
         
-        # Get or create conversation
-        conversation = MessageService.get_or_create_conversation(
-            sender, recipient, organization
-        )
-        
-        # Update conversation
-        conversation.last_message = message
-        conversation.last_message_at = timezone.now()
-        
-        # Update unread count for recipient
-        if recipient == conversation.participant1:
-            conversation.unread_count_participant1 += 1
-        else:
-            conversation.unread_count_participant2 += 1
-        
-        conversation.save()
-        
-        # Send real-time notification via Pusher
-        try:
-            from crmApp.services.pusher_service import pusher_service
-            pusher_service.send_message(message, sender, recipient)
-        except Exception as e:
-            # Log error but don't fail message creation
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(f"Failed to send Pusher notification: {e}")
-        
+        pusher_service.send_message(message, conversation)
         return message
     
     @staticmethod
-    def get_or_create_conversation(
-        user1: User,
-        user2: User,
-        organization: Optional[Organization] = None
-    ) -> Conversation:
+    def _get_organization(sender, recipient):
         """
-        Get or create a conversation between two users
+        Get the organization that a new message belongs to.
         
-        Args:
-            user1: First user
-            user2: Second user
-            organization: Organization context
-        
-        Returns:
-            Conversation object
+        Everyone may reply. Vendors may also write to anyone first,
+        employees only to their vendor, and customers to nobody.
         """
-        # Ensure consistent ordering (smaller ID first)
-        if user1.id > user2.id:
-            user1, user2 = user2, user1
+        profile = get_user_active_profile(sender)
+        if not profile:
+            raise PermissionDenied('No active profile found for this organization')
         
-        conversation, created = Conversation.objects.get_or_create(
-            participant1=user1,
-            participant2=user2,
+        earlier_messages = Message.objects.filter(_between(sender, recipient))
+        if profile.profile_type == 'customer':
+            # They reply to the organization that wrote to them, since they don't have one
+            last_message = earlier_messages.order_by('-created_at').first()
+            if not last_message:
+                raise PermissionDenied(
+                    'Customers can only reply to existing conversations. '
+                    'Only vendors and employees can initiate new conversations.'
+                )
+            return last_message.organization
+        
+        organization = profile.organization
+        if profile.profile_type == 'employee' and not earlier_messages.filter(organization=organization).exists():
+            if not MessageService._get_vendors(organization).filter(id=recipient.id).exists():
+                raise PermissionDenied('Employees can only initiate conversations with their vendor.')
+        return organization
+    
+    @staticmethod
+    def get_or_create_conversation(user, other_user, organization):
+        # The one with the smaller ID comes first, so that two users always have the same conversation
+        participant1, participant2 = sorted([user, other_user], key=lambda participant: participant.id)
+        conversation, _ = Conversation.objects.get_or_create(
+            participant1=participant1,
+            participant2=participant2,
             organization=organization,
-            defaults={
-                'last_message_at': timezone.now()
-            }
+            defaults={'last_message_at': timezone.now()}
         )
-        
         return conversation
     
     @staticmethod
-    def get_conversations(user: User, organization: Optional[Organization] = None):
+    def get_available_recipients(sender):
         """
-        Get all conversations for a user
-        
-        Args:
-            user: User to get conversations for
-            organization: Optional organization filter
-        
-        Returns:
-            QuerySet of Conversation objects
+        Get the users to choose from for a new conversation: a vendor's employees,
+        or an employee's vendor. None for customers, who can only reply.
         """
-        from django.db import models
-        queryset = Conversation.objects.filter(
-            models.Q(participant1=user) | models.Q(participant2=user)
-        )
+        profile = get_user_active_profile(sender)
+        if not profile or not profile.organization:
+            return User.objects.none()
         
-        if organization:
-            queryset = queryset.filter(organization=organization)
-        
-        return queryset.order_by('-last_message_at')
+        if profile.profile_type == 'vendor':
+            recipients = User.objects.filter(
+                employee_profiles__organization=profile.organization,
+                employee_profiles__status='active'
+            )
+        elif profile.profile_type == 'employee':
+            recipients = MessageService._get_vendors(profile.organization)
+        else:
+            return User.objects.none()
+        return recipients.exclude(id=sender.id).distinct().order_by('id')
     
     @staticmethod
-    def get_messages(
-        user1: User,
-        user2: User,
-        organization: Optional[Organization] = None,
-        limit: int = 50
-    ):
-        """
-        Get messages between two users
-        
-        Args:
-            user1: First user
-            user2: Second user
-            organization: Optional organization filter
-            limit: Maximum number of messages to return
-        
-        Returns:
-            QuerySet of Message objects
-        """
-        from django.db import models
-        import logging
-        logger = logging.getLogger(__name__)
-        
-        queryset = Message.objects.filter(
-            models.Q(sender=user1, recipient=user2) |
-            models.Q(sender=user2, recipient=user1)
-        )
-        
-        if organization:
-            queryset = queryset.filter(organization=organization)
-        
-        # Return messages ordered by created_at (oldest first) for proper chat display
-        # Frontend reverses this to show newest at bottom
-        messages = list(queryset.order_by('created_at')[:limit])
-        logger.info(f"get_messages: Found {len(messages)} messages between user {user1.id} and {user2.id} (org: {organization.id if organization else None}, limit: {limit})")
-        return messages
-    
-    @staticmethod
-    def mark_as_read(message: Message, user: User):
-        """
-        Mark a message as read
-        
-        Args:
-            message: Message to mark as read
-            user: User marking the message as read
-        """
-        if message.recipient == user and not message.is_read:
-            message.mark_as_read()
-            
-            # Update conversation unread count
-            conversation = Conversation.objects.filter(
-                models.Q(participant1=user, participant2=message.sender) |
-                models.Q(participant1=message.sender, participant2=user),
-                organization=message.organization
-            ).first()
-            
-            if conversation:
-                if user == conversation.participant1:
-                    conversation.unread_count_participant1 = max(0, conversation.unread_count_participant1 - 1)
-                else:
-                    conversation.unread_count_participant2 = max(0, conversation.unread_count_participant2 - 1)
-                conversation.save()
-            
-            # Send real-time notification via Pusher
-            try:
-                from crmApp.services.pusher_service import pusher_service
-                pusher_service.mark_message_read(message, user)
-                
-                # Update unread count for user
-                unread_count = MessageService.get_unread_count(user, message.organization)
-                pusher_service.send_unread_count_update(user, unread_count)
-            except Exception as e:
-                # Log error but don't fail
-                import logging
-                logger = logging.getLogger(__name__)
-                logger.warning(f"Failed to send Pusher read notification: {e}")
-    
-    @staticmethod
-    def get_unread_count(user: User, organization: Optional[Organization] = None) -> int:
-        """
-        Get total unread message count for a user
-        
-        Args:
-            user: User to get count for
-            organization: Optional organization filter
-        
-        Returns:
-            Total unread message count
-        """
-        queryset = Message.objects.filter(
-            recipient=user,
-            is_read=False
-        )
-        
-        if organization:
-            queryset = queryset.filter(organization=organization)
-        
-        return queryset.count()
-    
-    @staticmethod
-    def get_available_recipients(sender: User, organization: Optional[Organization] = None) -> List[User]:
-        """
-        Get list of users that the sender can message
-        
-        For vendors: can message employees and customers in their organization
-        For employees: can message vendors and customers in their organization
-        For customers: can message vendors and employees
-        
-        Args:
-            sender: User sending the message
-            organization: Organization context
-        
-        Returns:
-            List of User objects
-        """
-        from crmApp.models import UserProfile, Employee, Customer
-        
+    def _get_vendors(organization):
         if not organization:
-            from crmApp.utils.profile_context import get_active_profile_organization
-            organization = get_active_profile_organization(sender)
-        
-        if not organization:
-            return []
-        
-        # Get sender's profile type
-        sender_profile = UserProfile.objects.filter(
-            user=sender,
-            organization=organization,
-            status='active'
-        ).first()
-        
-        if not sender_profile:
-            return []
-        
-        recipients = []
-        
-        if sender_profile.profile_type == 'vendor':
-            # Vendors can ONLY message employees (not customers)
-            # Get employees in the organization
-            employees = Employee.objects.filter(
-                organization=organization,
-                status='active'
-            ).select_related('user')
-            recipients.extend([emp.user for emp in employees if emp.user != sender])
-        
-        elif sender_profile.profile_type == 'employee':
-            # Employees can ONLY message their vendor (not customers)
-            # Get vendor (owner) of the organization
-            vendor_profiles = UserProfile.objects.filter(
+            return User.objects.none()
+        # All conditions in one filter(), so that they apply to the same profile
+        return User.objects.filter(
+            user_profiles__in=UserProfile.objects.filter(
                 organization=organization,
                 profile_type='vendor',
                 status='active'
-            ).select_related('user')
-            recipients.extend([prof.user for prof in vendor_profiles if prof.user != sender])
-        
-        elif sender_profile.profile_type == 'customer':
-            # Customers can message vendors and employees
-            # Get vendor
-            vendor_profiles = UserProfile.objects.filter(
-                organization=organization,
-                profile_type='vendor',
-                status='active'
-            ).select_related('user')
-            recipients.extend([prof.user for prof in vendor_profiles])
-            
-            # Get employees
-            employees = Employee.objects.filter(
-                organization=organization,
-                status='active'
-            ).select_related('user')
-            recipients.extend([emp.user for emp in employees])
-        
-        # Remove duplicates and return
-        return list(set(recipients))
-
+            )
+        )

@@ -3,12 +3,12 @@
  * Matches backend API Order model
  */
 
-export type OrderType = 'purchase' | 'service';
-export type OrderStatus = 'pending' | 'confirmed' | 'processing' | 'completed' | 'cancelled';
+export type OrderType = 'purchase' | 'service' | 'subscription' | 'maintenance';
+export type OrderStatus = 'draft' | 'pending' | 'approved' | 'in_progress' | 'completed' | 'cancelled';
 
 export interface OrderItem {
   id?: number;
-  item_name: string;
+  product_name: string;
   description?: string;
   quantity: number;
   unit_price: number;

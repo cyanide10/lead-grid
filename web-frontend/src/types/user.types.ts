@@ -64,8 +64,9 @@ export interface UserSettings {
 }
 
 export interface UpdateProfileData {
-  firstName?: string;
-  lastName?: string;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
   phone?: string;
   title?: string;
   department?: string;

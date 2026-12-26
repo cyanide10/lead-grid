@@ -23,6 +23,7 @@ class Vendor(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Status
         ('pending', 'Pending'),
         ('blacklisted', 'Blacklisted'),
     ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     
     organization = models.ForeignKey('Organization', on_delete=models.CASCADE, related_name='vendors')
     user = models.ForeignKey('User', on_delete=models.SET_NULL, null=True, blank=True, related_name='vendor_profiles')
@@ -70,7 +71,7 @@ class Vendor(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Status
         return f"{self.name} ({self.organization.name})"
     
     def save(self, *args, **kwargs):
-        """Override save to sync company_name and create user profile."""
+        """Override save to sync company_name and link the user's profile."""
         # Sync company_name with name if not provided
         if not self.company_name and self.name:
             self.company_name = self.name
@@ -80,14 +81,13 @@ class Vendor(TimestampedModel, CodeMixin, ContactInfoMixin, AddressMixin, Status
         is_new = self.pk is None
         super().save(*args, **kwargs)
         
-        # Create or get user profile for vendor
+        # Never create the profile here: it would make the user an owner of the organization
         if is_new and self.user and not self.user_profile:
             from .auth import UserProfile
-            user_profile, created = UserProfile.objects.get_or_create(
+            self.user_profile = UserProfile.objects.filter(
                 user=self.user,
                 organization=self.organization,
-                profile_type='vendor',
-                defaults={'status': 'active'}
-            )
-            self.user_profile = user_profile
-            super().save(update_fields=['user_profile'])
+                profile_type='vendor'
+            ).first()
+            if self.user_profile:
+                super().save(update_fields=['user_profile'])

@@ -3,6 +3,7 @@ import { Box, Button, Input, VStack, HStack, Text } from '@chakra-ui/react';
 import { Card } from '../../common';
 import { Field } from '../../ui/field';
 import { toaster } from '../../ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { FiLock } from 'react-icons/fi';
 import { useChangePassword } from '@/hooks/useUser';
 
@@ -52,16 +53,11 @@ const ClientSecuritySettings = () => {
       });
 
       setPasswords({ current: '', new: '', confirm: '' });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Failed to change password:', error);
-      const errorMsg = error.response?.data?.old_password?.[0] || 
-                       error.response?.data?.new_password?.[0] || 
-                       error.response?.data?.detail || 
-                       error.response?.data?.error || 
-                       'Failed to change password. Please verify your current password is correct.';
       toaster.create({
         title: 'Password Change Failed',
-        description: errorMsg,
+        description: getErrorMessage(error, 'Failed to change password. Please verify your current password is correct.'),
         type: 'error',
         duration: 5000,
       });

@@ -59,7 +59,7 @@ interface OrderApiService {
     @PATCH("orders/{id}/")
     suspend fun patchOrder(
         @Path("id") id: Int,
-        @Body updates: Map<String, Any>
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
     ): Order
     
     /**
@@ -89,11 +89,4 @@ interface OrderApiService {
      */
     @POST("orders/{id}/cancel/")
     suspend fun cancelOrder(@Path("id") id: Int): Order
-    
-    /**
-     * Get order items
-     * GET /api/orders/{id}/items/
-     */
-    @GET("orders/{id}/items/")
-    suspend fun getOrderItems(@Path("id") id: Int): List<OrderItem>
 }

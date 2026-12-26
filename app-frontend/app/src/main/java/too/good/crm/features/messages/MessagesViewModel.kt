@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.*
 import too.good.crm.data.repository.MessageRepository
 
@@ -23,7 +24,6 @@ class MessagesViewModel : ViewModel() {
     val uiState: StateFlow<MessagesUiState> = _uiState.asStateFlow()
     
     private var pollingJob: Job? = null
-    private var currentChatUserId: Int? = null
     
     init {
         loadConversations()
@@ -41,30 +41,10 @@ class MessagesViewModel : ViewModel() {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
             
-            when (val result = repository.getConversations()) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        conversations = result.data,
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
+            _uiState.value = repository.getConversations().fold(
+                onSuccess = { _uiState.value.copy(conversations = it, isLoading = false, isRefreshing = false, error = null) },
+                onFailure = { _uiState.value.copy(isLoading = false, isRefreshing = false, error = it) }
+            )
         }
     }
     
@@ -72,49 +52,40 @@ class MessagesViewModel : ViewModel() {
      * Load messages with a specific user
      */
     fun loadMessages(userId: Int) {
-        // Stop previous polling
         pollingJob?.cancel()
-        currentChatUserId = userId
-        
-        viewModelScope.launch {
+        pollingJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 isLoadingMessages = true,
                 messagesError = null,
                 selectedUserId = userId
             )
             
-            when (val result = repository.getMessagesWithUser(userId)) {
-                is NetworkResult.Success -> {
-                    val messages = result.data
-                    val otherUser = messages.firstOrNull()?.let { message ->
-                        if (message.sender.id == userId) message.sender else message.recipient
-                    }
-                    
-                    _uiState.value = _uiState.value.copy(
-                        messages = messages,
-                        selectedUserName = otherUser?.let {
-                            "${it.firstName ?: ""} ${it.lastName ?: ""}".trim().ifEmpty { it.email }
-                        },
-                        isLoadingMessages = false,
-                        messagesError = null
-                    )
-                    
-                    // Start polling
-                    startPolling(userId)
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoadingMessages = false,
-                        messagesError = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoadingMessages = false,
-                        messagesError = result.exception.message ?: "Failed to load messages"
-                    )
-                }
-            }
+            val result = repository.getMessagesWithUser(userId)
+            _uiState.value = _uiState.value.copy(isLoadingMessages = false)
+            result.fold(
+                onSuccess = { messages ->
+                    showMessages(messages, userId)
+                    pollMessages(userId)
+                },
+                onFailure = { _uiState.value = _uiState.value.copy(messagesError = it) }
+            )
+        }
+    }
+    
+    private fun showMessages(messages: List<Message>, userId: Int) {
+        val otherUser = messages.firstOrNull()?.let { if (it.sender.id == userId) it.sender else it.recipient }
+        val name = otherUser?.let { listOfNotNull(it.firstName, it.lastName).joinToString(" ").trim().ifEmpty { it.email } }
+        _uiState.value = _uiState.value.copy(messages = messages, selectedUserName = name)
+    }
+    
+    /**
+     * Get new messages every 5 seconds, until another chat is opened or stopPolling is called
+     */
+    private suspend fun pollMessages(userId: Int) {
+        while (true) {
+            delay(5000)
+            val result = repository.getMessagesWithUser(userId)
+            if (result is NetworkResult.Success) showMessages(result.data, userId)
         }
     }
     
@@ -127,38 +98,22 @@ class MessagesViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSending = true, messagesError = null)
             
-            when (val result = repository.sendMessage(
-                recipientId = recipientId,
-                content = content
-            )) {
-                is NetworkResult.Success -> {
-                    // Add message optimistically to current chat
-                    if (currentChatUserId == recipientId) {
-                        _uiState.value = _uiState.value.copy(
-                            messages = _uiState.value.messages + result.data,
-                            isSending = false
-                        )
-                    } else {
-                        _uiState.value = _uiState.value.copy(isSending = false)
+            val result = repository.sendMessage(recipientId = recipientId, content = content)
+            _uiState.value = _uiState.value.copy(isSending = false)
+            result.fold(
+                onSuccess = { message ->
+                    val state = _uiState.value
+                    // The polling may have been faster
+                    if (state.selectedUserId == recipientId && state.messages.none { it.id == message.id }) {
+                        showMessages(state.messages + message, recipientId)
                     }
                     
                     // Refresh conversations list to update last message
                     loadConversations(refresh = true)
                     onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSending = false,
-                        messagesError = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSending = false,
-                        messagesError = result.exception.message ?: "Failed to send message"
-                    )
-                }
-            }
+                },
+                onFailure = { _uiState.value = _uiState.value.copy(messagesError = it) }
+            )
         }
     }
     
@@ -169,26 +124,12 @@ class MessagesViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingRecipients = true)
             
-            when (val result = repository.getRecipients()) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        recipients = result.data,
-                        isLoadingRecipients = false
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoadingRecipients = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoadingRecipients = false,
-                        error = result.exception.message ?: "Failed to load recipients"
-                    )
-                }
-            }
+            val result = repository.getRecipients()
+            val state = _uiState.value.copy(isLoadingRecipients = false)
+            _uiState.value = result.fold(
+                onSuccess = { state.copy(recipients = it) },
+                onFailure = { state.copy(error = it) }
+            )
         }
     }
     
@@ -197,38 +138,10 @@ class MessagesViewModel : ViewModel() {
      */
     fun loadUnreadCount() {
         viewModelScope.launch {
-            when (val result = repository.getUnreadCount()) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        unreadCount = result.data.unreadCount
-                    )
-                }
-                is NetworkResult.Error, is NetworkResult.Exception -> {
-                    // Silently fail - not critical
-                }
-            }
-        }
-    }
-    
-    /**
-     * Start polling for new messages
-     */
-    private fun startPolling(userId: Int) {
-        pollingJob = viewModelScope.launch {
-            while (true) {
-                delay(5000) // Poll every 5 seconds
-                
-                if (currentChatUserId == userId) {
-                    val result = repository.getMessagesWithUser(userId)
-                    if (result is NetworkResult.Success) {
-                        val currentMessages = _uiState.value.messages
-                        if (result.data.size != currentMessages.size) {
-                            _uiState.value = _uiState.value.copy(messages = result.data)
-                        }
-                    }
-                } else {
-                    break
-                }
+            // Without it, only the badge is missing
+            val result = repository.getUnreadCount()
+            if (result is NetworkResult.Success) {
+                _uiState.value = _uiState.value.copy(unreadCount = result.data.unreadCount)
             }
         }
     }
@@ -239,7 +152,6 @@ class MessagesViewModel : ViewModel() {
     fun stopPolling() {
         pollingJob?.cancel()
         pollingJob = null
-        currentChatUserId = null
     }
     
     /**

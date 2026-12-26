@@ -139,7 +139,6 @@ const VideoCallWindow: React.FC<VideoCallWindowProps> = ({
    * Handle ending an active call
    */
   const handleEnd = () => {
-    console.log('[VideoCallWindow] handleEnd called for call:', callSession.id);
     onEnd(callSession.id);
   };
 
@@ -453,12 +452,11 @@ const VideoCallWindow: React.FC<VideoCallWindowProps> = ({
                     // Listen for hangup button click to close immediately (before ads)
                     externalApi.addListener('toolbarButtonClicked', (event: any) => {
                       if (event.key === 'hangup') {
-                        console.log('Hangup button clicked, force closing window');
                         // Dispose the Jitsi API immediately
                         try {
                           externalApi.dispose();
                         } catch (e) {
-                          console.log('Error disposing Jitsi API:', e);
+                          console.error('Error disposing Jitsi API:', e);
                         }
                         // Force end the call
                         handleEnd();
@@ -474,48 +472,33 @@ const VideoCallWindow: React.FC<VideoCallWindowProps> = ({
                           externalApi.executeCommand('startRecording', {
                             mode: 'file', // Server-side recording mode
                           });
-                          // eslint-disable-next-line no-console
-                          console.log('Server-side recording started');
                         } catch (e) {
                           // If server-side recording fails, try local recording as fallback
                           try {
                             externalApi.executeCommand('startRecording', {
                               mode: 'local', // Local recording fallback
                             });
-                            // eslint-disable-next-line no-console
                             console.warn('Server-side recording not available, using local recording', e);
                           } catch (localError) {
-                            // eslint-disable-next-line no-console
                             console.warn('Failed to start any recording', localError);
                           }
                         }
                       }
                     });
 
-                    externalApi.on('recordingStatusChanged', (status: any) => {
-                      // eslint-disable-next-line no-console
-                      console.log('Recording status changed:', status);
-                      // If recording stopped and we have a URL, we could upload it here
-                      // But server-side recordings are handled by 8x8/Jitsi server
-                    });
-
                     // Handle call ending - stop recording and end the call
                     externalApi.on('readyToClose', () => {
-                      console.log('Jitsi readyToClose event fired');
                       if (isInitiator) {
                         try {
                           externalApi.executeCommand('stopRecording', {
                             mode: 'file',
                           });
-                          // eslint-disable-next-line no-console
-                          console.log('Server-side recording stopped');
                         } catch (e) {
                           try {
                             externalApi.executeCommand('stopRecording', {
                               mode: 'local',
                             });
                           } catch (localError) {
-                            // eslint-disable-next-line no-console
                             console.warn('Failed to stop recording', localError);
                           }
                         }

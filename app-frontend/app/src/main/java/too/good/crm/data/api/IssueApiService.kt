@@ -1,6 +1,5 @@
 package too.good.crm.data.api
 
-import retrofit2.Response
 import retrofit2.http.*
 import too.good.crm.data.model.*
 
@@ -11,23 +10,23 @@ interface IssueApiService {
     suspend fun getCustomerIssues(
         @Query("status") status: String? = null,
         @Query("priority") priority: String? = null
-    ): Response<IssuesListResponse>
+    ): IssuesListResponse
 
     @POST("client/issues/raise/")
     suspend fun createIssue(
         @Body request: CreateIssueRequest
-    ): Response<IssueResponse>
+    ): IssueResponse
 
     @GET("client/issues/{issueId}/")
     suspend fun getIssueDetails(
         @Path("issueId") issueId: Int
-    ): Response<Issue>
+    ): Issue
 
     @POST("client/issues/{issueId}/comment/")
     suspend fun addComment(
         @Path("issueId") issueId: Int,
         @Body request: AddCommentRequest
-    ): Response<IssueResponse>
+    ): IssueResponse
 
     // Vendor/Employee endpoints
     @GET("issues/")
@@ -36,45 +35,45 @@ interface IssueApiService {
         @Query("priority") priority: String? = null,
         @Query("is_client_issue") isClientIssue: Boolean? = null,
         @Query("customer") customer: Int? = null
-    ): Response<IssuesListResponse>
+    ): IssuesListResponse
 
     @GET("issues/{issueId}/")
     suspend fun getIssue(
         @Path("issueId") issueId: Int
-    ): Response<Issue>
+    ): Issue
 
     @PATCH("issues/{issueId}/")
     suspend fun updateIssueStatus(
         @Path("issueId") issueId: Int,
         @Body request: UpdateIssueStatusRequest
-    ): Response<Issue>
+    ): Issue
 
     @PATCH("issues/{issueId}/")
     suspend fun updateIssuePriority(
         @Path("issueId") issueId: Int,
         @Body request: UpdateIssuePriorityRequest
-    ): Response<Issue>
+    ): Issue
 
     @PATCH("issues/{issueId}/")
     suspend fun assignIssue(
         @Path("issueId") issueId: Int,
         @Body request: AssignIssueRequest
-    ): Response<Issue>
+    ): Issue
 
     @POST("issues/resolve/{issueId}/")
     suspend fun resolveIssue(
         @Path("issueId") issueId: Int,
         @Body request: ResolveIssueRequest
-    ): Response<Issue>
+    ): IssueResponse
 
     @POST("issues/{issueId}/sync_to_linear/")
     suspend fun syncToLinear(
         @Path("issueId") issueId: Int
-    ): Response<IssueResponse>
+    ): IssueResponse
 
     @DELETE("issues/{issueId}/")
     suspend fun deleteIssue(
         @Path("issueId") issueId: Int
-    ): Response<Unit>
+    )
 }
 

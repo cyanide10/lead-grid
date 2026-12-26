@@ -19,7 +19,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import CustomSelect from '@/components/ui/CustomSelect';
-import type { CreateLeadData, LeadSource } from '../../types';
+import type { CreateLeadData, LeadSource } from '@/types';
 import { FiPlus } from 'react-icons/fi';
 import { useProfile } from '@/contexts/ProfileContext';
 
@@ -48,12 +48,12 @@ export const CreateLeadDialog = ({
   isLoading = false,
 }: CreateLeadDialogProps) => {
   const { activeOrganizationId } = useProfile();
-  const [formData, setFormData] = useState<CreateLeadData>({
+  const [formData, setFormData] = useState<Omit<CreateLeadData, 'organization'> & { organization?: number }>({
     organization: activeOrganizationId || undefined,
     name: '',
     email: '',
     phone: '',
-    company: '',
+    organization_name: '',
     job_title: '',
     source: 'website',
     estimated_value: undefined,
@@ -71,8 +71,8 @@ export const CreateLeadDialog = ({
   }, [activeOrganizationId]);
 
   const handleSubmit = () => {
-    console.log('📝 Submitting lead form:', formData);
-    onSubmit(formData);
+    if (!formData.organization) return;
+    onSubmit({ ...formData, organization: formData.organization });
     // Don't close immediately - let parent handle closing on success
   };
 
@@ -82,7 +82,7 @@ export const CreateLeadDialog = ({
       name: '',
       email: '',
       phone: '',
-      company: '',
+      organization_name: '',
       job_title: '',
       source: 'website',
       estimated_value: undefined,
@@ -98,7 +98,7 @@ export const CreateLeadDialog = ({
     return emailRegex.test(email);
   };
 
-  const isFormValid = formData.name && formData.company && isValidEmail(formData.email) && formData.organization;
+  const isFormValid = formData.name && formData.organization_name && isValidEmail(formData.email) && formData.organization;
 
   return (
     <DialogRoot open={isOpen} onOpenChange={(details: any) => !details.open && handleClose()} size={{ base: 'full', md: 'lg' }}>
@@ -140,7 +140,7 @@ export const CreateLeadDialog = ({
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                   size="sm"
-                  invalid={formData.email !== '' && !isValidEmail(formData.email)}
+                  aria-invalid={formData.email !== '' && !isValidEmail(formData.email)}
                 />
                 {formData.email !== '' && !isValidEmail(formData.email) && (
                   <Text fontSize="xs" color="red.500">
@@ -170,8 +170,8 @@ export const CreateLeadDialog = ({
                 </Text>
                 <Input
                   placeholder="Acme Corporation"
-                  value={formData.company}
-                  onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                  value={formData.organization_name}
+                  onChange={(e) => setFormData({ ...formData, organization_name: e.target.value })}
                   size="sm"
                 />
               </VStack>

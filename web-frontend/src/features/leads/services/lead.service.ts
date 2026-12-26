@@ -4,6 +4,7 @@
 import api from '@/lib/apiClient';
 import { API_CONFIG, buildUrl } from '@/config/api.config';
 import type {
+  Deal,
   Lead,
   LeadActivity,
   CreateLeadData,
@@ -13,6 +14,12 @@ import type {
   PaginatedResponse,
 } from '@/types';
 import type { LeadStats } from '@/types/lead.types';
+
+/** What the actions on a lead answer with. */
+interface LeadActionResponse {
+  message: string;
+  lead: Lead;
+}
 
 class LeadService {
   /**
@@ -58,34 +65,34 @@ class LeadService {
    * Convert lead to customer/deal
    * Returns response with customer_id and lead data
    */
-  async convertLead(id: string | number, data: ConvertLeadData): Promise<{ customer_id: number; lead: Lead; message: string }> {
+  async convertLead(id: string | number, data: ConvertLeadData): Promise<LeadActionResponse & { customer_id: number }> {
     const url = API_CONFIG.ENDPOINTS.LEADS.CONVERT(id);
-    return api.post<{ customer_id: number; lead: Lead; message: string }>(url, data);
+    return api.post(url, data);
   }
 
   /**
    * Convert lead to deal and move to a specific stage
    * Returns response with deal and lead data
    */
-  async convertLeadToDeal(id: string | number, stageKey: string, stageId?: number): Promise<{ deal: any; lead: Lead; message: string }> {
+  async convertLeadToDeal(id: string | number, stageKey: string, stageId?: number): Promise<LeadActionResponse & { deal: Deal }> {
     const url = API_CONFIG.ENDPOINTS.LEADS.CONVERT_TO_DEAL(id);
-    return api.post<{ deal: any; lead: Lead; message: string }>(url, { stage_key: stageKey, stage_id: stageId });
+    return api.post(url, { stage_key: stageKey, stage_id: stageId });
   }
 
   /**
    * Qualify lead
    */
-  async qualifyLead(id: string | number): Promise<Lead> {
+  async qualifyLead(id: string | number): Promise<LeadActionResponse> {
     const url = API_CONFIG.ENDPOINTS.LEADS.QUALIFY(id);
-    return api.post<Lead>(url);
+    return api.post(url);
   }
 
   /**
    * Disqualify lead
    */
-  async disqualifyLead(id: string | number, reason?: string): Promise<Lead> {
+  async disqualifyLead(id: string | number, reason?: string): Promise<LeadActionResponse> {
     const url = API_CONFIG.ENDPOINTS.LEADS.DISQUALIFY(id);
-    return api.post<Lead>(url, { reason });
+    return api.post(url, { reason });
   }
 
   /**
@@ -107,39 +114,36 @@ class LeadService {
   /**
    * Update lead score
    */
-  async updateLeadScore(id: string | number, newScore: number, reason: string): Promise<Lead> {
+  async updateLeadScore(id: string | number, newScore: number, reason: string): Promise<LeadActionResponse> {
     const url = API_CONFIG.ENDPOINTS.LEADS.UPDATE_SCORE(id);
-    return api.post<Lead>(url, { score: newScore, reason });
+    return api.post(url, { score: newScore, reason });
   }
 
   /**
    * Get lead statistics
    */
-  async getLeadStats(): Promise<LeadStats> {
-    return api.get<LeadStats>(API_CONFIG.ENDPOINTS.LEADS.STATS);
+  async getLeadStats(filters?: Pick<LeadFilters, 'organization'>): Promise<LeadStats> {
+    return api.get<LeadStats>(API_CONFIG.ENDPOINTS.LEADS.STATS, { params: filters });
   }
 
   /**
-   * Assign lead to user
+   * Assign lead to an employee
    */
-  async assignLead(id: string | number, userId: string | number): Promise<Lead> {
+  async assignLead(id: string | number, employeeId: string | number): Promise<LeadActionResponse> {
     const url = API_CONFIG.ENDPOINTS.LEADS.ASSIGN(id);
-    return api.post<Lead>(url, { assigned_to: userId });
+    return api.post(url, { assigned_to: employeeId });
   }
 
   /**
    * Move lead to a different stage
+   * If the stage has no ID yet, the server finds or creates it by its key or name.
    */
-  async moveLeadStage(id: string | number, stageId: number, stageKey?: string, stageName?: string): Promise<Lead> {
+  async moveLeadStage(
+    id: string | number,
+    stage: { id?: number; key?: string; name?: string }
+  ): Promise<LeadActionResponse> {
     const url = API_CONFIG.ENDPOINTS.LEADS.MOVE_STAGE(id);
-    const payload: any = { stage_id: stageId };
-    if (stageKey) {
-      payload.stage_key = stageKey;
-    }
-    if (stageName) {
-      payload.stage_name = stageName;
-    }
-    return api.post<Lead>(url, payload);
+    return api.post(url, { stage_id: stage.id, stage_key: stage.key, stage_name: stage.name });
   }
 }
 

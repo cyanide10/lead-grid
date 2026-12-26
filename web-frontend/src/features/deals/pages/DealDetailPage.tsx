@@ -121,7 +121,7 @@ const DealDetailPage = () => {
     deleteDeal.mutate(parseInt(id), {
       onSuccess: () => {
         setIsDeleteDialogOpen(false);
-        navigate('/deals');
+        navigate('/sales');
       },
     });
   };
@@ -166,7 +166,7 @@ const DealDetailPage = () => {
           </Text>
           <StandardButton
             variant="primary"
-            onClick={() => navigate('/deals')}
+            onClick={() => navigate('/sales')}
             leftIcon={<FiArrowLeft />}
           >
             Back to Deals
@@ -183,7 +183,7 @@ const DealDetailPage = () => {
         <HStack justify="space-between" align="center">
           <StandardButton
             variant="ghost"
-            onClick={() => navigate('/deals')}
+            onClick={() => navigate('/sales')}
             leftIcon={<FiArrowLeft />}
           >
             Back to Deals

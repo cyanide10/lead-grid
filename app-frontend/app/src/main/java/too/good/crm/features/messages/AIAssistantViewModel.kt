@@ -1,7 +1,6 @@
 package too.good.crm.features.messages
 
 import android.app.Application
-import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -9,9 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import too.good.crm.data.NetworkResult
 import too.good.crm.data.api.GeminiMessage
 import too.good.crm.data.api.GeminiStreamEvent
+import too.good.crm.data.fold
 import too.good.crm.data.repository.GeminiRepository
 import java.util.*
 
@@ -20,9 +19,7 @@ import java.util.*
  */
 class AIAssistantViewModel(application: Application) : AndroidViewModel(application) {
     
-    private val context: Context = application.applicationContext
-    
-    private val repository = GeminiRepository(context)
+    private val repository = GeminiRepository()
     
     // UI State
     private val _uiState = MutableStateFlow(AIAssistantUiState())
@@ -103,35 +100,12 @@ class AIAssistantViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingStatus = true) }
             
-            when (val result = repository.checkStatus()) {
-                is NetworkResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isCheckingStatus = false,
-                            isServiceAvailable = result.data.available,
-                            error = if (!result.data.available) "AI Assistant is currently unavailable" else null
-                        )
-                    }
-                }
-                is NetworkResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isCheckingStatus = false,
-                            isServiceAvailable = false,
-                            error = result.message
-                        )
-                    }
-                }
-                else -> {
-                    // Handle any other cases
-                    _uiState.update {
-                        it.copy(
-                            isCheckingStatus = false,
-                            isServiceAvailable = false,
-                            error = "Unknown error occurred"
-                        )
-                    }
-                }
+            val (isAvailable, error) = repository.checkStatus().fold(
+                onSuccess = { it.available to if (it.available) null else "AI Assistant is currently unavailable" },
+                onFailure = { false to it }
+            )
+            _uiState.update {
+                it.copy(isCheckingStatus = false, isServiceAvailable = isAvailable, error = error)
             }
         }
     }
@@ -148,6 +122,12 @@ class AIAssistantViewModel(application: Application) : AndroidViewModel(applicat
             content = content.trim(),
             timestamp = Date()
         )
+        
+        // Prepare conversation history for context
+        val history = _uiState.value.messages
+            .filter { !it.isStreaming }
+            .takeLast(10) // Last 10 messages for context
+            .map { GeminiMessage(role = it.role, content = it.content) }
         
         // Add user message
         _uiState.update {
@@ -172,81 +152,64 @@ class AIAssistantViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(messages = it.messages + assistantMessage)
         }
         
-        // Prepare conversation history for context
-        val history = _uiState.value.messages
-            .filter { !it.isStreaming }
-            .takeLast(10) // Last 10 messages for context
-            .map { GeminiMessage(role = it.role, content = it.content) }
-        
         viewModelScope.launch {
-            try {
-                var fullResponse = ""
-                
-                repository.streamChat(
-                    message = content,
-                    conversationId = _uiState.value.conversationId,
-                    history = history
-                ).collect { event ->
-                    when (event) {
-                        is GeminiStreamEvent.Connected -> {
-                            Log.d(TAG, "Connected to AI Assistant: ${event.conversationId}")
-                            _uiState.update { it.copy(conversationId = event.conversationId) }
-                        }
-                        
-                        is GeminiStreamEvent.Message -> {
-                            fullResponse += event.content
-                            // Update the streaming message
-                            _uiState.update { state ->
-                                state.copy(
-                                    messages = state.messages.map { msg ->
-                                        if (msg.id == assistantMessageId) {
-                                            msg.copy(content = fullResponse)
-                                        } else msg
-                                    }
-                                )
-                            }
-                        }
-                        
-                        is GeminiStreamEvent.Completed -> {
-                            Log.d(TAG, "AI Assistant response completed")
-                            // Finalize the message
-                            _uiState.update { state ->
-                                state.copy(
-                                    messages = state.messages.map { msg ->
-                                        if (msg.id == assistantMessageId) {
-                                            msg.copy(isStreaming = false)
-                                        } else msg
-                                    },
-                                    isLoading = false
-                                )
-                            }
-                            
-                            // Auto-speak if enabled
-                            if (_uiState.value.autoSpeakEnabled && fullResponse.isNotBlank()) {
-                                speak(fullResponse, assistantMessageId)
-                            }
-                        }
-                        
-                        is GeminiStreamEvent.Error -> {
-                            Log.e(TAG, "AI Assistant error: ${event.error}")
-                            _uiState.update { state ->
-                                state.copy(
-                                    messages = state.messages.filter { it.id != assistantMessageId },
-                                    isLoading = false,
-                                    error = event.error
-                                )
-                            }
+            var fullResponse = ""
+            
+            repository.streamChat(
+                message = content,
+                conversationId = _uiState.value.conversationId,
+                history = history
+            ).collect { event ->
+                when (event) {
+                    is GeminiStreamEvent.Connected -> {
+                        Log.d(TAG, "Connected to AI Assistant: ${event.conversationId}")
+                        _uiState.update { it.copy(conversationId = event.conversationId) }
+                    }
+                    
+                    is GeminiStreamEvent.Message -> {
+                        fullResponse += event.content
+                        // Update the streaming message
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { msg ->
+                                    if (msg.id == assistantMessageId) {
+                                        msg.copy(content = fullResponse)
+                                    } else msg
+                                }
+                            )
                         }
                     }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error sending message", e)
-                _uiState.update { state ->
-                    state.copy(
-                        messages = state.messages.filter { it.id != assistantMessageId },
-                        isLoading = false,
-                        error = e.message ?: "Failed to send message"
-                    )
+                    
+                    is GeminiStreamEvent.Completed -> {
+                        Log.d(TAG, "AI Assistant response completed")
+                        // Finalize the message
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { msg ->
+                                    if (msg.id == assistantMessageId) {
+                                        msg.copy(isStreaming = false)
+                                    } else msg
+                                },
+                                isLoading = false
+                            )
+                        }
+                        
+                        // Auto-speak if enabled
+                        if (_uiState.value.autoSpeakEnabled && fullResponse.isNotBlank()) {
+                            speak(fullResponse, assistantMessageId)
+                        }
+                    }
+                    
+                    is GeminiStreamEvent.Error -> {
+                        Log.e(TAG, "AI Assistant error: ${event.error}")
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.filter { it.id != assistantMessageId },
+                                isLoading = false,
+                                error = event.error
+                            )
+                        }
+                    }
                 }
             }
         }

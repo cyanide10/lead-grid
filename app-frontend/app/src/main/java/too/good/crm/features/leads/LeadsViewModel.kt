@@ -2,11 +2,13 @@ package too.good.crm.features.leads
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.*
 import too.good.crm.data.repository.LeadRepository
 
@@ -20,6 +22,54 @@ class LeadsViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(LeadsUiState())
     val uiState: StateFlow<LeadsUiState> = _uiState.asStateFlow()
     
+    private var loading: Job? = null
+    
+    // What is in the list now. Refreshing repeats it.
+    private var currentCall: suspend () -> NetworkResult<LeadsListResponse> = { repository.getLeads(pageSize = 50) }
+    
+    /**
+     * Show the leads that a call gives. [state] is the state while it loads.
+     */
+    private fun load(state: LeadsUiState, call: suspend () -> NetworkResult<LeadsListResponse>) {
+        currentCall = call
+        _uiState.value = state
+        
+        // An older request must not replace the result of this one
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            val result = call()
+            val loaded = _uiState.value.copy(isLoading = false, isRefreshing = false)
+            _uiState.value = result.fold(
+                onSuccess = { loaded.copy(leads = it.results, totalCount = it.count, error = null) },
+                onFailure = { loaded.copy(error = it) }
+            )
+        }
+    }
+    
+    private fun loadingState() = _uiState.value.copy(isLoading = true, error = null)
+    
+    /**
+     * Make a call that changes something, and load the list again after it
+     */
+    private fun <T> change(
+        onSuccess: () -> Unit,
+        isCreating: Boolean = false,
+        call: suspend () -> NetworkResult<T>
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCreating = isCreating, error = null)
+            val result = call()
+            _uiState.value = _uiState.value.copy(isCreating = false)
+            result.fold(
+                onSuccess = {
+                    refresh()
+                    onSuccess()
+                },
+                onFailure = { _uiState.value = _uiState.value.copy(error = it) }
+            )
+        }
+    }
+    
     init {
         loadLeads()
     }
@@ -27,104 +77,20 @@ class LeadsViewModel : ViewModel() {
     /**
      * Load all leads
      */
-    fun loadLeads(refresh: Boolean = false) {
-        viewModelScope.launch {
-            if (refresh) {
-                _uiState.value = _uiState.value.copy(isRefreshing = true)
-            } else {
-                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            }
-            
-            when (val result = repository.getLeads(pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        leads = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
-    }
+    fun loadLeads() = load(loadingState()) { repository.getLeads(pageSize = 50) }
     
     /**
      * Filter leads by status
      */
-    fun filterByStatus(status: String?) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, selectedStatus = status)
-            
-            when (val result = repository.getLeads(status = status, pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        leads = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
+    fun filterByStatus(status: String?) = load(loadingState().copy(selectedStatus = status)) {
+        repository.getLeads(status = status, pageSize = 50)
     }
     
     /**
      * Filter leads by source
      */
-    fun filterBySource(source: String?) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, selectedSource = source)
-            
-            when (val result = repository.getLeads(source = source, pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        leads = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
+    fun filterBySource(source: String?) = load(loadingState().copy(selectedSource = source)) {
+        repository.getLeads(source = source, pageSize = 50)
     }
     
     /**
@@ -133,34 +99,8 @@ class LeadsViewModel : ViewModel() {
     fun searchLeads(query: String) {
         if (query.isBlank()) {
             loadLeads()
-            return
-        }
-        
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, searchQuery = query)
-            
-            when (val result = repository.searchLeads(query)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        leads = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
+        } else {
+            load(loadingState().copy(searchQuery = query)) { repository.searchLeads(query) }
         }
     }
     
@@ -176,83 +116,30 @@ class LeadsViewModel : ViewModel() {
         createdAfter: String? = null,
         createdBefore: String? = null
     ) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                error = null,
-                activeFilters = FilterState(
-                    statuses = statuses,
-                    sources = sources,
-                    leadScoreMin = leadScoreMin,
-                    leadScoreMax = leadScoreMax,
-                    qualificationStatus = qualificationStatus,
-                    createdAfter = createdAfter,
-                    createdBefore = createdBefore
-                )
-            )
-            
-            // Build filter parameters
-            val status = if (statuses.size == 1) statuses.first() else null
-            val source = if (sources.size == 1) sources.first() else null
-            
-            when (val result = repository.getLeads(
-                status = status,
-                source = source,
+        val filters = FilterState(
+            statuses = statuses,
+            sources = sources,
+            leadScoreMin = leadScoreMin,
+            leadScoreMax = leadScoreMax,
+            qualificationStatus = qualificationStatus,
+            createdAfter = createdAfter,
+            createdBefore = createdBefore
+        )
+        load(loadingState().copy(activeFilters = filters)) {
+            // The server filters by one status and one source. The rest is done here, so
+            // it only covers the newest 100.
+            repository.getLeads(
+                status = statuses.singleOrNull(),
+                source = sources.singleOrNull(),
                 qualificationStatus = qualificationStatus,
-                pageSize = 50
-            )) {
-                is NetworkResult.Success -> {
-                    var filteredLeads = result.data.results
-                    
-                    // Apply client-side filters for multi-select and ranges
-                    if (statuses.size > 1) {
-                        filteredLeads = filteredLeads.filter { lead ->
-                            lead.status in statuses
-                        }
-                    }
-                    
-                    if (sources.size > 1) {
-                        filteredLeads = filteredLeads.filter { lead ->
-                            lead.source in sources
-                        }
-                    }
-                    
-                    if (leadScoreMin != null || leadScoreMax != null) {
-                        filteredLeads = filteredLeads.filter { lead ->
-                            val score = lead.leadScore ?: 0
-                            (leadScoreMin == null || score >= leadScoreMin) &&
-                            (leadScoreMax == null || score <= leadScoreMax)
-                        }
-                    }
-                    
-                    if (createdAfter != null || createdBefore != null) {
-                        filteredLeads = filteredLeads.filter { lead ->
-                            val createdDate = lead.createdAt
-                            (createdAfter == null || createdDate >= createdAfter) &&
-                            (createdBefore == null || createdDate <= createdBefore)
-                        }
-                    }
-                    
-                    _uiState.value = _uiState.value.copy(
-                        leads = filteredLeads,
-                        totalCount = filteredLeads.size,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
+                pageSize = 100
+            ).fold(
+                onSuccess = { response ->
+                    val leads = response.results.filter(filters::matches)
+                    NetworkResult.Success(response.copy(results = leads, count = leads.size))
+                },
+                onFailure = { NetworkResult.Error(it) }
+            )
         }
     }
     
@@ -267,77 +154,18 @@ class LeadsViewModel : ViewModel() {
     /**
      * Create new lead
      */
-    fun createLead(lead: CreateLeadRequest, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCreating = true, error = null)
-            
-            when (val result = repository.createLead(lead)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(isCreating = false, error = null)
-                    loadLeads(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isCreating = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isCreating = false,
-                        error = result.exception.message ?: "Failed to create lead"
-                    )
-                }
-            }
-        }
-    }
+    fun createLead(lead: CreateLeadRequest, onSuccess: () -> Unit) =
+        change(onSuccess, isCreating = true) { repository.createLead(lead) }
     
     /**
      * Convert lead to customer
      */
-    fun convertLead(leadId: Int, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(error = null)
-            
-            when (val result = repository.convertLead(leadId)) {
-                is NetworkResult.Success -> {
-                    loadLeads(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(error = result.message)
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        error = result.exception.message ?: "Failed to convert lead"
-                    )
-                }
-            }
-        }
-    }
+    fun convertLead(leadId: Int, onSuccess: () -> Unit) = change(onSuccess) { repository.convertLead(leadId) }
     
     /**
      * Delete lead
      */
-    fun deleteLead(leadId: Int, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.deleteLead(leadId)) {
-                is NetworkResult.Success -> {
-                    loadLeads(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(error = result.message)
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        error = result.exception.message ?: "Failed to delete lead"
-                    )
-                }
-            }
-        }
-    }
+    fun deleteLead(leadId: Int, onSuccess: () -> Unit) = change(onSuccess) { repository.deleteLead(leadId) }
     
     /**
      * Clear error message
@@ -350,7 +178,7 @@ class LeadsViewModel : ViewModel() {
      * Refresh leads
      */
     fun refresh() {
-        loadLeads(refresh = true)
+        load(_uiState.value.copy(isRefreshing = true), currentCall)
     }
 }
 
@@ -383,6 +211,17 @@ data class FilterState(
     val createdAfter: String? = null,
     val createdBefore: String? = null
 ) {
+    fun matches(lead: LeadListItem): Boolean {
+        val score = lead.leadScore ?: 0
+        val created = lead.createdAt.take(10) // The day, as in 2026-01-31
+        return (statuses.isEmpty() || lead.status in statuses) &&
+                (sources.isEmpty() || lead.source in sources) &&
+                (leadScoreMin == null || score >= leadScoreMin) &&
+                (leadScoreMax == null || score <= leadScoreMax) &&
+                (createdAfter == null || created >= createdAfter.take(10)) &&
+                (createdBefore == null || created <= createdBefore.take(10))
+    }
+    
     fun hasActiveFilters(): Boolean {
         return statuses.isNotEmpty() ||
                 sources.isNotEmpty() ||

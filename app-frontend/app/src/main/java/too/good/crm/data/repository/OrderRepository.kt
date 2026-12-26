@@ -11,7 +11,7 @@ import too.good.crm.data.model.*
  * Backend: /api/orders/
  */
 class OrderRepository {
-    private val apiService = ApiClient.orderApiService
+    private val apiService get() = ApiClient.orderApiService
     
     /**
      * Get all orders with optional filters
@@ -106,7 +106,7 @@ class OrderRepository {
      * Get order items
      */
     suspend fun getOrderItems(id: Int): NetworkResult<List<OrderItem>> = safeApiCall {
-        apiService.getOrderItems(id)
+        apiService.getOrder(id).items.orEmpty()
     }
     
     // Helper methods

@@ -1,56 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { Box, Heading, Text, VStack, HStack, Badge, Spinner } from '@chakra-ui/react';
 import { FiArrowLeft, FiEdit, FiMail, FiPhone, FiMapPin, FiCalendar, FiUser } from 'react-icons/fi';
 import DashboardLayout from '../../components/dashboard/DashboardLayout';
 import { Card, StandardButton } from '../../components/common';
-import { employeeService, type Employee } from '@/services';
-import { toaster } from '@/components/ui/toaster';
+import { useEmployee } from '@/features/employees/hooks/useEmployees';
 
 const EmployeeDetailPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [employee, setEmployee] = useState<Employee | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  // Fetch employee directly from database
-  // Always fetch when component mounts or id changes to ensure fresh data from database
-  useEffect(() => {
-    const fetchEmployee = async () => {
-      if (!id) {
-        setError(new Error('Employee ID is missing'));
-        setIsLoading(false);
-        return;
-      }
-      
-      try {
-        setIsLoading(true);
-        setError(null);
-        console.log('📥 Fetching employee from database:', id);
-        const employeeData = await employeeService.getEmployee(parseInt(id));
-        console.log('✅ Employee fetched from database:', employeeData);
-        setEmployee(employeeData);
-      } catch (err: any) {
-        console.error('❌ Error fetching employee:', err);
-        const errorMessage = err?.response?.data?.detail 
-          || err?.response?.data?.error
-          || err?.message 
-          || 'Failed to fetch employee';
-        setError(new Error(errorMessage));
-        toaster.create({
-          title: 'Error Loading Employee',
-          description: errorMessage,
-          type: 'error',
-        });
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    
-    // Always fetch from database when component mounts or id changes
-    // This ensures we get the latest data, not cached data
-    fetchEmployee();
-  }, [id]);
+  const { data: employee, isLoading, error } = useEmployee(Number(id));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -77,7 +35,7 @@ const EmployeeDetailPage = () => {
     );
   }
 
-  if (error || (!isLoading && !employee)) {
+  if (error || !employee) {
     return (
       <DashboardLayout title="Employee Details">
         <Card p={8} textAlign="center">
@@ -99,9 +57,6 @@ const EmployeeDetailPage = () => {
     );
   }
   
-  if (!employee) {
-    return null;
-  }
 
   return (
     <DashboardLayout title="Employee Details">
@@ -119,7 +74,7 @@ const EmployeeDetailPage = () => {
               </StandardButton>
               <Box>
                 <Heading size="lg" color="gray.900">
-                  {employee.first_name} {employee.last_name}
+                  {employee.full_name}
                 </Heading>
                 <Text fontSize="sm" color="gray.600">
                   {employee.job_title || 'No Job Title'}

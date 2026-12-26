@@ -93,7 +93,7 @@ class TelegramUser(TimestampedModel):
         self.save(update_fields=['last_message_at'])
     
     def clear_auth_state(self):
-        """Clear authentication state."""
+        """Stop signing in with email and password."""
         self.pending_email = None
         self.auth_code = None
         self.auth_code_expires_at = None
@@ -102,32 +102,37 @@ class TelegramUser(TimestampedModel):
             'pending_email', 'auth_code', 'auth_code_expires_at', 'conversation_state'
         ])
     
-    def authenticate(self, user):
-        """Mark user as authenticated and link to CRM user."""
+    def authenticate(self, user, profile=None):
+        """
+        Link this Telegram account to a CRM user.
+        
+        Args:
+            profile: The profile to use here. By default it's the one they use in the apps
+        """
         self.user = user
+        self.selected_profile = profile
         self.is_authenticated = True
-        self.conversation_state = 'authenticated'
+        self.save(update_fields=['user', 'selected_profile', 'is_authenticated'])
         self.clear_auth_state()
-        self.save(update_fields=[
-            'user', 'is_authenticated', 'conversation_state',
-            'pending_email', 'auth_code', 'auth_code_expires_at'
-        ])
     
-    def add_to_conversation_history(self, role, content):
-        """Add message to conversation history for Gemini context."""
-        if not self.conversation_history:
-            self.conversation_history = []
-        
-        self.conversation_history.append({
-            'role': role,  # 'user' or 'assistant'
-            'content': content,
-            'timestamp': timezone.now().isoformat()
-        })
-        
-        # Keep only last 20 messages to avoid token limits
-        if len(self.conversation_history) > 20:
-            self.conversation_history = self.conversation_history[-20:]
-        
+    def unlink(self):
+        """Forget the CRM user, and what was said."""
+        self.user = None
+        self.selected_profile = None
+        self.is_authenticated = False
+        self.save(update_fields=['user', 'selected_profile', 'is_authenticated'])
+        self.clear_auth_state()
+        self.clear_conversation_history()
+    
+    def add_to_conversation_history(self, *messages):
+        """
+        Remember messages, as (role, content), for the assistant. The role is 'user' or 'assistant'.
+        Only the last 20 are kept, to avoid token limits.
+        """
+        timestamp = timezone.now().isoformat()
+        self.conversation_history = [*(self.conversation_history or []), *(
+            {'role': role, 'content': content, 'timestamp': timestamp} for role, content in messages
+        )][-20:]
         self.save(update_fields=['conversation_history'])
     
     def clear_conversation_history(self):
@@ -135,4 +140,3 @@ class TelegramUser(TimestampedModel):
         self.conversation_history = []
         self.conversation_id = None
         self.save(update_fields=['conversation_history', 'conversation_id'])
-

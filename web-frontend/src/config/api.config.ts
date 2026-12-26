@@ -17,7 +17,7 @@ export const API_CONFIG = {
       LOGIN: '/api/auth/login/',
       LOGOUT: '/api/auth/logout/',
       REGISTER: '/api/users/',
-      REFRESH: '/api/auth/refresh/',
+      REFRESH: '/api/auth/token/refresh/',
       ME: '/api/users/me/',
       CHANGE_PASSWORD: '/api/auth/change-password/',
     },
@@ -186,7 +186,7 @@ export const API_CONFIG = {
     NOTIFICATIONS: {
       LIST: '/api/notification-preferences/',
       DETAIL: (id: number | string) => `/api/notification-preferences/${id}/`,
-      MY_PREFERENCES: '/api/notification-preferences/my_preferences/',
+      MY_PREFERENCES: '/api/notification-preferences/me/',
     },
 
     // User Profiles
@@ -197,15 +197,6 @@ export const API_CONFIG = {
       ACTIVATE: (id: number | string) => `/api/user-profiles/${id}/activate/`,
       DEACTIVATE: (id: number | string) => `/api/user-profiles/${id}/deactivate/`,
       SUSPEND: (id: number | string) => `/api/user-profiles/${id}/suspend/`,
-    },
-
-    // Employee Invitations
-    EMPLOYEE_INVITATIONS: {
-      LIST: '/api/employee-invitations/',
-      DETAIL: (id: number | string) => `/api/employee-invitations/${id}/`,
-      SEND: '/api/employee-invitations/send/',
-      ACCEPT: (token: string) => `/api/employee-invitations/${token}/accept/`,
-      DECLINE: (token: string) => `/api/employee-invitations/${token}/decline/`,
     },
 
     // Analytics

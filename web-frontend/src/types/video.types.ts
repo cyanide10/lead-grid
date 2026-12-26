@@ -78,42 +78,10 @@ export interface OnlineUser {
   current_call_id: number | null;
 }
 
-// API Request/Response Types
-export interface InitiateCallRequest {
-  recipient_id: number | null;
-  call_type: CallType;
-}
+export type UpdateCallAction = 'answer' | 'reject' | 'end';
 
-export interface InitiateCallResponse {
+/** The answer to starting a call and to updating its status. */
+export interface VideoCallResponse {
   message: string;
   call_session: VideoCallSession;
-}
-
-export interface UpdateCallStatusRequest {
-  action: 'answer' | 'reject' | 'end';
-  status?: CallStatus;
-}
-
-export interface UpdateCallStatusResponse {
-  message: string;
-  call_session: VideoCallSession;
-}
-
-export interface GetActiveCallResponse {
-  call: VideoCallSession | null;
-}
-
-export interface SendHeartbeatResponse {
-  success: boolean;
-  message?: string;
-}
-
-export interface GetOnlineUsersResponse {
-  users: OnlineUser[];
-}
-
-export interface UpdatePresenceRequest {
-  status?: 'online' | 'busy' | 'away' | 'offline';
-  available_for_calls?: boolean;
-  status_message?: string;
 }

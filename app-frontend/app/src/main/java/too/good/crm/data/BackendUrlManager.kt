@@ -1,7 +1,6 @@
 package too.good.crm.data
 
 import android.content.Context
-import android.content.SharedPreferences
 import too.good.crm.BuildConfig
 
 /**
@@ -46,12 +45,7 @@ object BackendUrlManager {
      * Reset to default BuildConfig URL.
      */
     fun resetToDefault(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        // Set to the default IP address
-        prefs.edit()
-            .putString(KEY_BACKEND_URL, "http://192.168.0.102:8000/api/")
-            .putBoolean(KEY_USE_CUSTOM_URL, true)
-            .apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
     
     /**

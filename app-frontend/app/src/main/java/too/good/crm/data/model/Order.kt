@@ -1,6 +1,8 @@
 package too.good.crm.data.model
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import too.good.crm.data.api.IdAdapter
 
 /**
  * Order Model
@@ -12,31 +14,32 @@ data class Order(
     @SerializedName("order_number") val orderNumber: String,
     @SerializedName("title") val title: String,
     @SerializedName("description") val description: String? = null,
-    @SerializedName("order_type") val orderType: String, // "purchase" or "service"
-    @SerializedName("status") val status: String, // "pending", "confirmed", "processing", "completed", "cancelled"
+    @SerializedName("order_type") val orderType: String, // See OrderType
+    @SerializedName("status") val status: String, // See OrderStatus
     @SerializedName("order_date") val orderDate: String,
-    @SerializedName("delivery_date") val deliveryDate: String? = null,
+    @SerializedName("expected_delivery") val expectedDelivery: String? = null,
+    @SerializedName("actual_delivery") val actualDelivery: String? = null,
     @SerializedName("total_amount") val totalAmount: String,
     @SerializedName("notes") val notes: String? = null,
     
     // Foreign keys
-    @SerializedName("vendor") val vendorId: Int? = null,
+    @SerializedName("vendor") @JsonAdapter(IdAdapter::class) val vendorId: Int? = null,
     @SerializedName("vendor_name") val vendorName: String? = null,
-    @SerializedName("customer") val customerId: Int? = null,
+    @SerializedName("customer") @JsonAdapter(IdAdapter::class) val customerId: Int? = null,
     @SerializedName("customer_name") val customerName: String? = null,
-    @SerializedName("assigned_to") val assignedToId: Int? = null,
+    @SerializedName("assigned_to") @JsonAdapter(IdAdapter::class) val assignedToId: Int? = null,
     @SerializedName("assigned_to_name") val assignedToName: String? = null,
-    @SerializedName("organization") val organizationId: Int,
+    @SerializedName("organization") val organizationId: Int? = null, // Not in lists
     
     // Timestamps
     @SerializedName("created_at") val createdAt: String,
     @SerializedName("updated_at") val updatedAt: String,
     
     // Additional fields
-    @SerializedName("created_by") val createdById: Int? = null,
+    @SerializedName("created_by") @JsonAdapter(IdAdapter::class) val createdById: Int? = null,
     @SerializedName("created_by_name") val createdByName: String? = null,
     
-    // Items (optional, might need separate fetch)
+    // Items (not in lists)
     @SerializedName("items") val items: List<OrderItem>? = null
 )
 
@@ -46,8 +49,7 @@ data class Order(
  */
 data class OrderItem(
     @SerializedName("id") val id: Int,
-    @SerializedName("order") val orderId: Int,
-    @SerializedName("name") val name: String,
+    @SerializedName("product_name") val productName: String,
     @SerializedName("description") val description: String? = null,
     @SerializedName("quantity") val quantity: Int,
     @SerializedName("unit_price") val unitPrice: String,
@@ -67,17 +69,26 @@ data class OrderStats(
     @SerializedName("by_type") val byType: OrderTypeBreakdown
 )
 
+/**
+ * Number of orders per status
+ */
 data class OrderStatusBreakdown(
+    @SerializedName("draft") val draft: Int,
     @SerializedName("pending") val pending: Int,
-    @SerializedName("confirmed") val confirmed: Int,
-    @SerializedName("processing") val processing: Int,
+    @SerializedName("approved") val approved: Int,
+    @SerializedName("in_progress") val inProgress: Int,
     @SerializedName("completed") val completed: Int,
     @SerializedName("cancelled") val cancelled: Int
 )
 
+/**
+ * Number of orders per type
+ */
 data class OrderTypeBreakdown(
     @SerializedName("purchase") val purchase: Int,
-    @SerializedName("service") val service: Int
+    @SerializedName("service") val service: Int,
+    @SerializedName("subscription") val subscription: Int,
+    @SerializedName("maintenance") val maintenance: Int
 )
 
 /**
@@ -100,7 +111,7 @@ data class CreateOrderRequest(
     @SerializedName("description") val description: String? = null,
     @SerializedName("order_type") val orderType: String,
     @SerializedName("order_date") val orderDate: String,
-    @SerializedName("delivery_date") val deliveryDate: String? = null,
+    @SerializedName("expected_delivery") val expectedDelivery: String? = null,
     @SerializedName("vendor") val vendorId: Int? = null,
     @SerializedName("customer") val customerId: Int? = null,
     @SerializedName("assigned_to") val assignedToId: Int? = null,
@@ -112,7 +123,7 @@ data class CreateOrderRequest(
  * Create Order Item Request
  */
 data class CreateOrderItemRequest(
-    @SerializedName("name") val name: String,
+    @SerializedName("product_name") val productName: String,
     @SerializedName("description") val description: String? = null,
     @SerializedName("quantity") val quantity: Int,
     @SerializedName("unit_price") val unitPrice: String
@@ -127,7 +138,7 @@ data class UpdateOrderRequest(
     @SerializedName("description") val description: String? = null,
     @SerializedName("status") val status: String? = null,
     @SerializedName("order_date") val orderDate: String? = null,
-    @SerializedName("delivery_date") val deliveryDate: String? = null,
+    @SerializedName("expected_delivery") val expectedDelivery: String? = null,
     @SerializedName("notes") val notes: String? = null
 )
 
@@ -136,9 +147,10 @@ data class UpdateOrderRequest(
  * For type-safe status handling
  */
 enum class OrderStatus(val value: String, val displayName: String) {
+    DRAFT("draft", "Draft"),
     PENDING("pending", "Pending"),
-    CONFIRMED("confirmed", "Confirmed"),
-    PROCESSING("processing", "Processing"),
+    APPROVED("approved", "Approved"),
+    IN_PROGRESS("in_progress", "In Progress"),
     COMPLETED("completed", "Completed"),
     CANCELLED("cancelled", "Cancelled");
     
@@ -154,7 +166,9 @@ enum class OrderStatus(val value: String, val displayName: String) {
  */
 enum class OrderType(val value: String, val displayName: String) {
     PURCHASE("purchase", "Purchase"),
-    SERVICE("service", "Service");
+    SERVICE("service", "Service"),
+    SUBSCRIPTION("subscription", "Subscription"),
+    MAINTENANCE("maintenance", "Maintenance");
     
     companion object {
         fun fromValue(value: String): OrderType? {

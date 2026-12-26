@@ -3,20 +3,14 @@ import { NavLink } from 'react-router-dom';
 import { 
   FiHome, 
   FiUsers, 
-  FiFileText, 
   FiSettings, 
   FiLogOut,
-  FiUserPlus,
   FiTrendingUp,
   FiActivity,
   FiShoppingBag,
   FiPackage,
-  FiCreditCard,
   FiAlertCircle,
   FiRefreshCw,
-  FiCheckSquare,
-  FiBriefcase,
-  FiGrid,
   FiChevronDown,
   FiChevronRight,
   FiMessageSquare,
@@ -113,7 +107,7 @@ const Sidebar = ({ isOpen = true, onClose }: SidebarProps) => {
   ];
 
   // Client menu items
-  const clientMenuItems = [
+  const clientMenuItems: MenuItem[] = [
     { icon: FiHome, label: 'Dashboard', path: '/client/dashboard', alwaysShow: true },
     { icon: FiShoppingBag, label: 'My Vendors', path: '/client/vendors', resource: CRM_RESOURCES.VENDOR, action: 'read' },
     { icon: FiPackage, label: 'My Orders', path: '/client/orders', resource: CRM_RESOURCES.ORDER, action: 'read' },
@@ -245,16 +239,6 @@ const Sidebar = ({ isOpen = true, onClose }: SidebarProps) => {
       // Vendor and customer profiles: Always show
       return true;
     }) || [];
-    
-    // Debug logging
-    if (import.meta.env.DEV) {
-      console.log('[Sidebar] Profile check:', {
-        totalProfiles: profiles?.length,
-        validProfiles: filtered.length,
-        profileTypes: filtered.map(p => p.profile_type),
-        currentProfile: currentProfile?.profile_type
-      });
-    }
     
     return filtered;
   }, [profiles, currentProfile]);

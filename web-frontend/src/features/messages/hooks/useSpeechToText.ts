@@ -247,7 +247,7 @@ export function useSpeechToText(options: UseSpeechToTextOptions = {}): UseSpeech
           recognitionRef.current.start();
           setIsListening(true);
         } catch (e) {
-          console.log('Could not restart recognition:', e);
+          console.error('Could not restart recognition:', e);
         }
       }
     };
@@ -276,7 +276,6 @@ export function useSpeechToText(options: UseSpeechToTextOptions = {}): UseSpeech
     }
 
     if (isListening) {
-      console.log('Already listening');
       return;
     }
 

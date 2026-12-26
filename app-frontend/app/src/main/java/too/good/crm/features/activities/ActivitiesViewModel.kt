@@ -2,11 +2,13 @@ package too.good.crm.features.activities
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.*
 import too.good.crm.data.repository.ActivityRepository
 
@@ -20,6 +22,54 @@ class ActivitiesViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ActivitiesUiState())
     val uiState: StateFlow<ActivitiesUiState> = _uiState.asStateFlow()
     
+    private var loading: Job? = null
+    
+    // What is in the list now. Refreshing repeats it.
+    private var currentCall: suspend () -> NetworkResult<ActivitiesListResponse> = { repository.getActivities(pageSize = 50) }
+    
+    /**
+     * Show the activities that a call gives. [state] is the state while it loads.
+     */
+    private fun load(state: ActivitiesUiState, call: suspend () -> NetworkResult<ActivitiesListResponse>) {
+        currentCall = call
+        _uiState.value = state
+        
+        // An older request must not replace the result of this one
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            val result = call()
+            val loaded = _uiState.value.copy(isLoading = false, isRefreshing = false)
+            _uiState.value = result.fold(
+                onSuccess = { loaded.copy(activities = it.results, totalCount = it.count, error = null) },
+                onFailure = { loaded.copy(error = it) }
+            )
+        }
+    }
+    
+    private fun loadingState() = _uiState.value.copy(isLoading = true, error = null)
+    
+    /**
+     * Make a call that changes something, and load the list again after it
+     */
+    private fun <T> change(
+        onSuccess: () -> Unit,
+        isCreating: Boolean = false,
+        call: suspend () -> NetworkResult<T>
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCreating = isCreating, error = null)
+            val result = call()
+            _uiState.value = _uiState.value.copy(isCreating = false)
+            result.fold(
+                onSuccess = {
+                    refresh()
+                    onSuccess()
+                },
+                onFailure = { _uiState.value = _uiState.value.copy(error = it) }
+            )
+        }
+    }
+    
     init {
         loadActivities()
     }
@@ -27,236 +77,55 @@ class ActivitiesViewModel : ViewModel() {
     /**
      * Load all activities
      */
-    fun loadActivities(refresh: Boolean = false) {
-        viewModelScope.launch {
-            if (refresh) {
-                _uiState.value = _uiState.value.copy(isRefreshing = true)
-            } else {
-                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            }
-            
-            when (val result = repository.getActivities(pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        activities = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
-    }
+    fun loadActivities() = load(loadingState()) { repository.getActivities(pageSize = 50) }
     
     /**
      * Load upcoming activities
      */
-    fun loadUpcoming() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            when (val result = repository.getActivities(status = "pending", pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        activities = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
-    }
+    fun loadUpcoming() = loadList { repository.getUpcomingActivities() }
     
     /**
      * Load overdue activities
      */
-    fun loadOverdue() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            when (val result = repository.getActivities(status = "overdue", pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        activities = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
+    fun loadOverdue() = loadList { repository.getOverdueActivities() }
+    
+    private fun loadList(call: suspend () -> NetworkResult<List<ActivityListItem>>) = load(loadingState()) {
+        call().fold(
+            onSuccess = { NetworkResult.Success(ActivitiesListResponse(it.size, null, null, it)) },
+            onFailure = { NetworkResult.Error(it) }
+        )
     }
     
     /**
      * Filter activities by type
      */
-    fun filterByType(activityType: String?) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                error = null,
-                selectedType = activityType
-            )
-            
-            when (val result = repository.getActivities(activityType = activityType, pageSize = 50)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        activities = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
-        }
+    fun filterByType(activityType: String?) = load(loadingState().copy(selectedType = activityType)) {
+        repository.getActivities(activityType = activityType, pageSize = 50)
     }
     
     /**
      * Create new activity
      */
-    fun createActivity(activity: CreateActivityRequest, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCreating = true, error = null)
-            
-            when (val result = repository.createActivity(activity)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(isCreating = false, error = null)
-                    loadActivities(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isCreating = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isCreating = false,
-                        error = result.exception.message ?: "Failed to create activity"
-                    )
-                }
-            }
-        }
-    }
+    fun createActivity(activity: CreateActivityRequest, onSuccess: () -> Unit) =
+        change(onSuccess, isCreating = true) { repository.createActivity(activity) }
     
     /**
      * Complete activity
      */
-    fun completeActivity(activityId: Int, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.completeActivity(activityId)) {
-                is NetworkResult.Success -> {
-                    loadActivities(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(error = result.message)
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        error = result.exception.message ?: "Failed to complete activity"
-                    )
-                }
-            }
-        }
-    }
+    fun completeActivity(activityId: Int, onSuccess: () -> Unit) =
+        change(onSuccess) { repository.completeActivity(activityId) }
     
     /**
      * Cancel activity
      */
-    fun cancelActivity(activityId: Int, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.cancelActivity(activityId)) {
-                is NetworkResult.Success -> {
-                    loadActivities(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(error = result.message)
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        error = result.exception.message ?: "Failed to cancel activity"
-                    )
-                }
-            }
-        }
-    }
+    fun cancelActivity(activityId: Int, onSuccess: () -> Unit) =
+        change(onSuccess) { repository.cancelActivity(activityId) }
     
     /**
      * Delete activity
      */
-    fun deleteActivity(activityId: Int, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.deleteActivity(activityId)) {
-                is NetworkResult.Success -> {
-                    loadActivities(refresh = true)
-                    onSuccess()
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(error = result.message)
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        error = result.exception.message ?: "Failed to delete activity"
-                    )
-                }
-            }
-        }
-    }
+    fun deleteActivity(activityId: Int, onSuccess: () -> Unit) =
+        change(onSuccess) { repository.deleteActivity(activityId) }
     
     /**
      * Search activities
@@ -264,34 +133,8 @@ class ActivitiesViewModel : ViewModel() {
     fun searchActivities(query: String) {
         if (query.isBlank()) {
             loadActivities()
-            return
-        }
-        
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, searchQuery = query)
-            
-            when (val result = repository.searchActivities(query)) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        activities = result.data.results,
-                        totalCount = result.data.count,
-                        isLoading = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.message
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = result.exception.message ?: "Unknown error occurred"
-                    )
-                }
-            }
+        } else {
+            load(loadingState().copy(searchQuery = query)) { repository.searchActivities(query) }
         }
     }
     
@@ -306,7 +149,7 @@ class ActivitiesViewModel : ViewModel() {
      * Refresh activities
      */
     fun refresh() {
-        loadActivities(refresh = true)
+        load(_uiState.value.copy(isRefreshing = true), currentCall)
     }
 }
 

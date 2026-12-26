@@ -3,78 +3,71 @@ Message Serializers
 """
 
 from rest_framework import serializers
-from crmApp.models import Message, Conversation
+
+from crmApp.models import Conversation, Customer, Deal, Lead, Message, User
 from crmApp.serializers.auth import UserSerializer
+
+
+class ParticipantSerializer(UserSerializer):
+    """
+    A user in a list of messages or conversations. Looks each of them up only once
+    per response, because all messages of a conversation are between the same two.
+    """
+    
+    def to_representation(self, user):
+        participants = self.context.setdefault('participants', {})
+        if user.id not in participants:
+            participants[user.id] = super().to_representation(user)
+        return participants[user.id]
 
 
 class MessageSerializer(serializers.ModelSerializer):
     """Serializer for Message model"""
     
-    sender = UserSerializer(read_only=True)
-    recipient = UserSerializer(read_only=True)
-    sender_id = serializers.IntegerField(write_only=True, required=False)
-    recipient_id = serializers.IntegerField(write_only=True)
+    sender = ParticipantSerializer(read_only=True)
+    recipient = ParticipantSerializer(read_only=True)
     sender_email = serializers.CharField(source='sender.email', read_only=True)
     recipient_email = serializers.CharField(source='recipient.email', read_only=True)
     
     class Meta:
         model = Message
         fields = [
-            'id', 'sender', 'recipient', 'sender_id', 'recipient_id',
+            'id', 'sender', 'recipient',
             'sender_email', 'recipient_email', 'message_type', 'subject',
             'content', 'organization', 'is_read', 'read_at',
             'related_lead', 'related_deal', 'related_customer',
             'attachments', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'is_read', 'read_at']
-    
-    def create(self, validated_data):
-        """Create message with sender from request"""
-        request = self.context.get('request')
-        if request and request.user:
-            validated_data['sender'] = request.user
-        
-        # Get recipient from recipient_id
-        recipient_id = validated_data.pop('recipient_id', None)
-        if recipient_id:
-            from django.contrib.auth import get_user_model
-            User = get_user_model()
-            validated_data['recipient'] = User.objects.get(id=recipient_id)
-        
-        return super().create(validated_data)
+        read_only_fields = fields
 
 
 class MessageCreateSerializer(serializers.Serializer):
-    """Serializer for creating messages"""
+    """Serializer for sending a message. Its data are the arguments of MessageService.send_message()"""
     
-    recipient_id = serializers.IntegerField(required=True)
-    content = serializers.CharField(required=True, max_length=5000)
-    subject = serializers.CharField(required=False, allow_blank=True, max_length=255)
-    related_lead_id = serializers.IntegerField(required=False, allow_null=True)
-    related_deal_id = serializers.IntegerField(required=False, allow_null=True)
-    related_customer_id = serializers.IntegerField(required=False, allow_null=True)
-    attachments = serializers.ListField(
-        child=serializers.DictField(),
-        required=False,
-        allow_empty=True
+    recipient_id = serializers.PrimaryKeyRelatedField(
+        source='recipient',
+        queryset=User.objects.all(),
+        error_messages={'does_not_exist': 'Recipient not found'}
     )
-    
-    def validate_recipient_id(self, value):
-        """Validate recipient exists"""
-        from django.contrib.auth import get_user_model
-        User = get_user_model()
-        try:
-            User.objects.get(id=value)
-        except User.DoesNotExist:
-            raise serializers.ValidationError("Recipient not found")
-        return value
+    content = serializers.CharField(max_length=5000)
+    subject = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    related_lead_id = serializers.PrimaryKeyRelatedField(
+        source='related_lead', queryset=Lead.objects.all(), required=False, allow_null=True
+    )
+    related_deal_id = serializers.PrimaryKeyRelatedField(
+        source='related_deal', queryset=Deal.objects.all(), required=False, allow_null=True
+    )
+    related_customer_id = serializers.PrimaryKeyRelatedField(
+        source='related_customer', queryset=Customer.objects.all(), required=False, allow_null=True
+    )
+    attachments = serializers.ListField(child=serializers.DictField(), required=False)
 
 
 class ConversationSerializer(serializers.ModelSerializer):
     """Serializer for Conversation model"""
     
-    participant1 = UserSerializer(read_only=True)
-    participant2 = UserSerializer(read_only=True)
+    participant1 = ParticipantSerializer(read_only=True)
+    participant2 = ParticipantSerializer(read_only=True)
     last_message = MessageSerializer(read_only=True)
     other_participant = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
@@ -91,17 +84,9 @@ class ConversationSerializer(serializers.ModelSerializer):
     
     def get_other_participant(self, obj):
         """Get the other participant (not the current user)"""
-        request = self.context.get('request')
-        if request and request.user:
-            if obj.participant1 == request.user:
-                return UserSerializer(obj.participant2).data
-            return UserSerializer(obj.participant1).data
-        return None
+        other_participant = obj.get_other_participant(self.context['request'].user)
+        return ParticipantSerializer(other_participant, context=self.context).data
     
     def get_unread_count(self, obj):
         """Get unread count for current user"""
-        request = self.context.get('request')
-        if request and request.user:
-            return obj.get_unread_count(request.user)
-        return 0
-
+        return obj.get_unread_count(self.context['request'].user)

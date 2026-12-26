@@ -111,6 +111,7 @@ export interface LeadFilters {
   is_converted?: boolean;
   search?: string;
   organization?: number;
+  page_size?: number;
 }
 
 export interface LeadStats {

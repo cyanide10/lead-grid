@@ -1,21 +1,19 @@
 package too.good.crm.features.employees
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import too.good.crm.data.api.ApiClient
-import too.good.crm.data.models.Employee
-import too.good.crm.data.models.InviteEmployeeRequest
-import too.good.crm.data.models.UpdateEmployeeRequest
+import too.good.crm.data.model.Employee
+import too.good.crm.data.model.UpdateEmployeeRequest
+import too.good.crm.data.repository.EmployeeRepository
 
 /**
  * ViewModel for Employee Management
  */
-class EmployeeViewModel(private val context: Context) : ViewModel() {
+class EmployeeViewModel : ViewModel() {
 
     data class EmployeeUiState(
         val employees: List<Employee> = emptyList(),
@@ -29,7 +27,26 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
     private val _uiState = MutableStateFlow(EmployeeUiState())
     val uiState: StateFlow<EmployeeUiState> = _uiState.asStateFlow()
 
-    private val api = ApiClient.employeeApiService
+    private val repository = EmployeeRepository()
+
+    /**
+     * Make a call, showing that it loads and what goes wrong
+     *
+     * @param onSuccess Gives the state with the result
+     */
+    private suspend fun <T> load(
+        call: suspend () -> Result<T>,
+        onSuccess: EmployeeUiState.(T) -> EmployeeUiState
+    ): Result<T> {
+        _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+        val result = call()
+        val state = _uiState.value.copy(isLoading = false)
+        _uiState.value = result.fold(
+            onSuccess = { state.onSuccess(it) },
+            onFailure = { state.copy(error = it.message) }
+        )
+        return result
+    }
 
     /**
      * Load all employees
@@ -41,26 +58,7 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
         search: String? = null
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            try {
-                val response = api.getEmployees(
-                    organization = organizationId,
-                    status = status,
-                    department = department,
-                    search = search
-                )
-                // Extract employees from paginated response
-                val employees = response.results
-                _uiState.value = _uiState.value.copy(
-                    employees = employees,
-                    isLoading = false
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = e.message ?: "Failed to load employees",
-                    isLoading = false
-                )
-            }
+            load({ repository.getEmployees(organizationId, status, department, search) }) { copy(employees = it) }
         }
     }
 
@@ -69,19 +67,7 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
      */
     fun loadEmployee(id: Int) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            try {
-                val employee = api.getEmployee(id)
-                _uiState.value = _uiState.value.copy(
-                    selectedEmployee = employee,
-                    isLoading = false
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = e.message ?: "Failed to load employee",
-                    isLoading = false
-                )
-            }
+            load({ repository.getEmployee(id) }) { copy(selectedEmployee = it) }
         }
     }
 
@@ -90,12 +76,8 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
      */
     fun loadDepartments() {
         viewModelScope.launch {
-            try {
-                val departments = api.getDepartments()
-                _uiState.value = _uiState.value.copy(departments = departments)
-            } catch (e: Exception) {
-                // Silently fail, not critical
-            }
+            // Without them, only the filter is missing
+            repository.getDepartments().onSuccess { _uiState.value = _uiState.value.copy(departments = it) }
         }
     }
 
@@ -114,31 +96,11 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
         onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            try {
-                val request = InviteEmployeeRequest(
-                    email = email,
-                    firstName = firstName,
-                    lastName = lastName,
-                    phone = phone,
-                    department = department,
-                    jobTitle = jobTitle,
-                    roleId = roleId
-                )
-                val response = api.inviteEmployee(request)
-                _uiState.value = _uiState.value.copy(
-                    successMessage = response.message,
-                    isLoading = false
-                )
-                onSuccess(response.temporaryPassword)
-            } catch (e: Exception) {
-                val errorMsg = e.message ?: "Failed to invite employee"
-                _uiState.value = _uiState.value.copy(
-                    error = errorMsg,
-                    isLoading = false
-                )
-                onError(errorMsg)
+            load({ repository.inviteEmployee(email, firstName, lastName, phone, department, jobTitle, roleId) }) {
+                copy(successMessage = it.message)
             }
+                .onSuccess { onSuccess(it.temporaryPassword) }
+                .onFailure { onError(it.message ?: "Failed to invite employee") }
         }
     }
 
@@ -167,41 +129,29 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
         onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            try {
-                val request = UpdateEmployeeRequest(
-                    firstName = firstName,
-                    lastName = lastName,
-                    email = email,
-                    phone = phone,
-                    department = department,
-                    jobTitle = jobTitle,
-                    role = role,
-                    employmentType = employmentType,
-                    status = status,
-                    hireDate = hireDate,
-                    emergencyContact = emergencyContact,
-                    address = address,
-                    city = city,
-                    state = state,
-                    zipCode = zipCode,
-                    country = country
-                )
-                val updatedEmployee = api.updateEmployee(id, request)
-                _uiState.value = _uiState.value.copy(
-                    selectedEmployee = updatedEmployee,
-                    successMessage = "Employee updated successfully",
-                    isLoading = false
-                )
-                onSuccess()
-            } catch (e: Exception) {
-                val errorMsg = e.message ?: "Failed to update employee"
-                _uiState.value = _uiState.value.copy(
-                    error = errorMsg,
-                    isLoading = false
-                )
-                onError(errorMsg)
+            val request = UpdateEmployeeRequest(
+                firstName = firstName,
+                lastName = lastName,
+                email = email,
+                phone = phone,
+                department = department,
+                jobTitle = jobTitle,
+                role = role,
+                employmentType = employmentType,
+                status = status,
+                hireDate = hireDate,
+                emergencyContact = emergencyContact,
+                address = address,
+                city = city,
+                state = state,
+                zipCode = zipCode,
+                country = country
+            )
+            load({ repository.updateEmployee(id, request) }) {
+                copy(selectedEmployee = it, successMessage = "Employee updated successfully")
             }
+                .onSuccess { onSuccess() }
+                .onFailure { onError(it.message ?: "Failed to update employee") }
         }
     }
 
@@ -214,22 +164,9 @@ class EmployeeViewModel(private val context: Context) : ViewModel() {
         onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            try {
-                api.deleteEmployee(id)
-                _uiState.value = _uiState.value.copy(
-                    successMessage = "Employee deleted successfully",
-                    isLoading = false
-                )
-                onSuccess()
-            } catch (e: Exception) {
-                val errorMsg = e.message ?: "Failed to delete employee"
-                _uiState.value = _uiState.value.copy(
-                    error = errorMsg,
-                    isLoading = false
-                )
-                onError(errorMsg)
-            }
+            load({ repository.deleteEmployee(id) }) { copy(successMessage = "Employee deleted successfully") }
+                .onSuccess { onSuccess() }
+                .onFailure { onError(it.message ?: "Failed to delete employee") }
         }
     }
 

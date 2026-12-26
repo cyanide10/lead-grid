@@ -296,7 +296,7 @@ export const RolesTab = () => {
 
                 {/* Description */}
                 {role.description && (
-                  <Text fontSize="sm" color="gray.600" noOfLines={2}>
+                  <Text fontSize="sm" color="gray.600" lineClamp={2}>
                     {role.description}
                   </Text>
                 )}

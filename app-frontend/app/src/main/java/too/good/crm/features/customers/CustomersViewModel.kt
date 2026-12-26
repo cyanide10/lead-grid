@@ -42,39 +42,22 @@ class CustomersViewModel : ViewModel() {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
 
-            try {
-                repository.getCustomers()
-                    .onSuccess { apiCustomers ->
-                        // Convert API customers to UI customers
-                        val customers = apiCustomers.mapNotNull { 
-                            try {
-                                it.toUiCustomer()
-                            } catch (e: Exception) {
-                                // Skip customers with invalid data
-                                null
-                            }
-                        }
-                        _uiState.value = _uiState.value.copy(
-                            customers = customers,
-                            isLoading = false,
-                            isRefreshing = false
-                        )
-                    }
-                    .onFailure { error ->
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            error = error.message ?: "Failed to load customers"
-                        )
-                    }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    error = "Error loading customers: ${e.message}"
-                )
-            }
+            val state = _uiState.value.copy(isLoading = false, isRefreshing = false)
+            _uiState.value = repository.getCustomers(pageSize = 100).fold(
+                onSuccess = { customers -> state.copy(customers = customers.map { it.toUiCustomer() }) },
+                onFailure = { state.copy(error = it.message ?: "Failed to load customers") }
+            )
         }
+    }
+
+    /**
+     * Get the whole record of a customer, or null and an error message if that fails
+     */
+    suspend fun getCustomer(customerId: String): ApiCustomer? {
+        val id = customerId.toIntOrNull() ?: return null
+        return repository.getCustomer(id)
+            .onFailure { _uiState.value = _uiState.value.copy(error = it.message) }
+            .getOrNull()
     }
 
     fun showAddCustomerDialog() {
@@ -164,50 +147,11 @@ class CustomersViewModel : ViewModel() {
     
     /**
      * Update existing customer
-     * Uses PATCH method for partial updates
+     * Uses PATCH method for partial updates: what is null in the request stays unchanged
      */
-    fun updateCustomer(
-        customerId: Int,
-        name: String,
-        email: String,
-        phone: String,
-        firstName: String = "",
-        lastName: String = "",
-        companyName: String = "",
-        jobTitle: String = "",
-        customerType: String = "individual",
-        status: String = "active",
-        address: String = "",
-        city: String = "",
-        state: String = "",
-        country: String = "",
-        postalCode: String = "",
-        website: String = "",
-        industry: String = "",
-        notes: String = ""
-    ) {
+    fun updateCustomer(customerId: Int, request: CreateCustomerRequest) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            
-            val request = CreateCustomerRequest(
-                name = name,
-                firstName = firstName.ifBlank { null },
-                lastName = lastName.ifBlank { null },
-                email = email,
-                phone = phone,
-                companyName = companyName.ifBlank { null },
-                jobTitle = jobTitle.ifBlank { null },
-                customerType = customerType,
-                status = status,
-                address = address.ifBlank { null },
-                city = city.ifBlank { null },
-                state = state.ifBlank { null },
-                country = country.ifBlank { null },
-                postalCode = postalCode.ifBlank { null },
-                website = website.ifBlank { null },
-                industry = industry.ifBlank { null },
-                notes = notes.ifBlank { null }
-            )
             
             repository.patchCustomer(customerId, request)
                 .onSuccess { updatedApiCustomer ->
@@ -219,8 +163,6 @@ class CustomersViewModel : ViewModel() {
                         isLoading = false,
                         successMessage = "Customer updated successfully"
                     )
-                    // Reload to ensure consistency with server
-                    loadCustomers()
                 }
                 .onFailure { error ->
                     _uiState.value = _uiState.value.copy(
@@ -274,32 +216,26 @@ class CustomersViewModel : ViewModel() {
                 }
         }
     }
+}
 
-    // Convert API Customer to UI Customer
-    private fun ApiCustomer.toUiCustomer(): Customer {
-        return Customer(
-            id = this.id.toString(),
-            name = this.fullName?.takeIf { it.isNotBlank() } 
-                ?: this.name.takeIf { it.isNotBlank() } 
-                ?: "Unknown",
-            email = this.email?.takeIf { it.isNotBlank() } ?: "",
-            phone = this.phone?.takeIf { it.isNotBlank() } ?: "",
-            company = this.companyName?.takeIf { it.isNotBlank() } 
-                ?: this.company?.takeIf { it.isNotBlank() } 
-                ?: this.organization?.takeIf { it.isNotBlank() } 
-                ?: "",
-            status = when (this.status?.lowercase() ?: "active") {
-                "active" -> CustomerStatus.ACTIVE
-                "inactive" -> CustomerStatus.INACTIVE
-                "prospect", "pending" -> CustomerStatus.PENDING
-                else -> CustomerStatus.ACTIVE
-            },
-            value = this.totalValue ?: 0.0,
-            createdDate = this.createdAt ?: "",
-            lastContact = this.updatedAt ?: "",
-            industry = this.industry?.takeIf { it.isNotBlank() } ?: "",
-            website = this.website ?: "",
-            userId = this.userId
-        )
-    }
+// Convert API Customer to UI Customer
+fun ApiCustomer.toUiCustomer(): Customer {
+    return Customer(
+        id = this.id.toString(),
+        name = this.fullName?.takeIf { it.isNotBlank() } 
+            ?: this.name.takeIf { it.isNotBlank() } 
+            ?: "Unknown",
+        email = this.email?.takeIf { it.isNotBlank() } ?: "",
+        phone = this.phone?.takeIf { it.isNotBlank() } ?: "",
+        company = this.companyName?.takeIf { it.isNotBlank() } 
+            ?: this.company?.takeIf { it.isNotBlank() } 
+            ?: "",
+        status = CustomerStatus.of(this.status),
+        value = this.totalValue ?: 0.0,
+        createdDate = this.createdAt ?: "",
+        lastContact = this.updatedAt ?: "",
+        industry = this.industry?.takeIf { it.isNotBlank() } ?: "",
+        website = this.website ?: "",
+        userId = this.userId
+    )
 }

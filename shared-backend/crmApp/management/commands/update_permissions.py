@@ -5,7 +5,6 @@ Replaces old permissions with new simplified structure:
 """
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
 from crmApp.models import Organization, Permission
 
 

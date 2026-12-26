@@ -52,7 +52,7 @@ from crmApp.viewsets import (
 )
 
 # Import issue action views
-from crmApp.views.issue_actions import RaiseIssueView, ResolveIssueView
+from crmApp.views.issue_actions import RaiseIssueView
 from crmApp.views.linear_webhook import LinearWebhookView
 from crmApp.views.client_issues import ClientRaiseIssueView, ClientIssueListView, ClientIssueDetailView, ClientIssueCommentView
 from crmApp.views.pusher_auth import pusher_auth
@@ -142,7 +142,8 @@ router.register(r'user-presence', UserPresenceViewSet, basename='user-presence')
 urlpatterns = [
     # Dedicated issue action endpoints (MUST come BEFORE router.urls)
     path('api/issues/raise/', RaiseIssueView.as_view(), name='issue-raise'),
-    path('api/issues/resolve/<int:issue_id>/', ResolveIssueView.as_view(), name='issue-resolve'),
+    # The Android app's address for /api/issues/{id}/resolve/
+    path('api/issues/resolve/<int:pk>/', IssueViewSet.as_view({'post': 'resolve'}), name='issue-resolve'),
     
     # Client issue endpoints
     path('api/client/issues/', ClientIssueListView.as_view(), name='client-issue-list'),

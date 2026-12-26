@@ -1,241 +1,152 @@
 /**
- * Enhanced API Client
- * Axios-based HTTP client with interceptors, error handling, and auth
+ * API Client
+ * Axios with the user's token, automatic renewal of expired tokens, and one form for all errors.
  */
-import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type AxiosError } from 'axios';
+import axios, { type AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { API_CONFIG } from '@/config/api.config';
+import { session } from './session';
 
-// Response type for API errors
+/**
+ * What all requests are rejected with. To show it to the user, use getErrorMessage
+ * from utils/errorHandling.
+ */
 export interface APIError {
   message: string;
+  /** HTTP status, or 0 if there was no answer. */
   status: number;
+  /** Messages by field. `non_field_errors` and `detail` are about the whole request. */
   errors?: Record<string, string[]>;
 }
 
-// Error response type
-interface ErrorResponse {
-  error?: string;
-  message?: string;
-  errors?: Record<string, string[]>;
-  details?: Record<string, string[]>;
-}
-
-// Create axios instance
-const apiClient: AxiosInstance = axios.create({
+const apiClient = axios.create({
   baseURL: API_CONFIG.BASE_URL,
   timeout: API_CONFIG.TIMEOUT,
   headers: API_CONFIG.HEADERS,
 });
 
-// Request interceptor - Add auth token
-apiClient.interceptors.request.use(
-  (config) => {
-    // Try JWT access token first (new), fallback to legacy token
-    const jwtToken = localStorage.getItem('accessToken');
-    const legacyToken = localStorage.getItem('authToken');
-    
-    if (jwtToken) {
-      // Use JWT with Bearer authentication (new standard)
-      config.headers.Authorization = `Bearer ${jwtToken}`;
-    } else if (legacyToken) {
-      // Fallback to legacy Token authentication
-      config.headers.Authorization = `Token ${legacyToken}`;
-    }
-
-    // Log request in development
-    if (import.meta.env.DEV) {
-      console.log(`🚀 API Request: ${config.method?.toUpperCase()} ${config.url}`, {
-        params: config.params,
-        data: config.data,
-        authType: jwtToken ? 'JWT (Bearer)' : legacyToken ? 'Token' : 'None',
-      });
-    }
-
-    return config;
-  },
-  (error) => {
-    console.error('❌ Request Error:', error);
-    return Promise.reject(error);
+apiClient.interceptors.request.use((config) => {
+  const authorization = session.getAuthorization();
+  if (authorization) {
+    config.headers.Authorization = authorization;
   }
-);
+  return config;
+});
 
-// Response interceptor - Handle errors and transform responses
-apiClient.interceptors.response.use(
-  (response: AxiosResponse) => {
-    // Log response in development
-    if (import.meta.env.DEV) {
-      console.log(`✅ API Response: ${response.config.method?.toUpperCase()} ${response.config.url}`, {
-        status: response.status,
-        data: response.data,
-      });
-    }
+apiClient.interceptors.response.use(undefined, async (error: AxiosError) => {
+  const request = error.config as (AxiosRequestConfig & { _retry?: boolean }) | undefined;
 
-    return response;
-  },
-  async (error: AxiosError<ErrorResponse>) => {
-    const originalRequest = error.config as AxiosRequestConfig & { _retry?: boolean };
-
-    // Log error in development
-    if (import.meta.env.DEV) {
-      console.error('❌ API Error:', {
-        url: error.config?.url,
-        status: error.response?.status,
-        message: error.message,
-        data: error.response?.data,
-      });
-    }
-
-    // Handle 401 Unauthorized
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      // Try to refresh JWT token
-      const refreshToken = localStorage.getItem('refreshToken');
-      
-      if (refreshToken) {
-        try {
-          // Attempt to refresh the access token
-          const response = await axios.post(
-            `${API_CONFIG.BASE_URL || ''}/api/auth/token/refresh/`,
-            { refresh: refreshToken }
-          );
-          
-          if (response.data.access) {
-            // Store new access token
-            localStorage.setItem('accessToken', response.data.access);
-            
-            // Retry original request with new token
-            originalRequest.headers.Authorization = `Bearer ${response.data.access}`;
-            return apiClient(originalRequest);
-          }
-        } catch (refreshError) {
-          // Refresh failed - clear all tokens and redirect to login
-          console.error('❌ Token refresh failed:', refreshError);
-        }
-      }
-
-      // Token refresh failed or no refresh token - clear auth data and redirect to login
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('authToken'); // Legacy token
-      localStorage.removeItem('user');
-      
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
-      }
-      
-      return Promise.reject(error);
-    }
-
-    // Handle 403 Forbidden
-    if (error.response?.status === 403) {
-      console.error('❌ Permission Denied');
-      // You can show a toast notification here
-    }
-
-    // Handle 404 Not Found
-    if (error.response?.status === 404) {
-      console.error('❌ Resource Not Found');
-    }
-
-    // Handle 500 Server Error
-    if (error.response?.status === 500) {
-      console.error('❌ Server Error');
-      // You can show a toast notification here
-    }
-
-    // Transform error to APIError format
-    // Check for detail field first (common in DRF ValidationError)
-    const errorMessage = 
-      error.response?.data?.detail || 
-      error.response?.data?.error || 
-      error.response?.data?.message || 
-      error.message || 
-      'An error occurred';
-    
-    // Extract field-specific errors from DRF response
-    // DRF returns field errors at the root level: {name: ["error"], email: ["error"]}
-    let fieldErrors: Record<string, string[]> = {};
-    
-    if (error.response?.data) {
-      const responseData = error.response.data as any;
-      
-      // Check if data has 'errors' or 'details' wrapper
-      if (responseData.errors) {
-        fieldErrors = responseData.errors;
-      } else if (responseData.details) {
-        fieldErrors = responseData.details;
-      } else {
-        // Extract field-level errors directly from response (DRF format)
-        // Skip non-field keys like 'detail', 'error', 'message'
-        Object.keys(responseData).forEach(key => {
-          if (!['detail', 'error', 'message'].includes(key) && Array.isArray(responseData[key])) {
-            fieldErrors[key] = responseData[key];
-          }
-        });
-      }
-      
-      // If we have a 'detail' string, add it as an error
-      if (responseData.detail && typeof responseData.detail === 'string') {
-        fieldErrors.detail = [responseData.detail];
-      }
-    }
-    
-    const apiError: APIError = {
-      message: errorMessage,
-      status: error.response?.status || 0,
-      errors: fieldErrors,
-    };
-
-    return Promise.reject(apiError);
+  if (import.meta.env.DEV) {
+    console.error(`API error: ${request?.method?.toUpperCase()} ${request?.url}`, error.response?.status, error.response?.data);
   }
-);
+
+  if (error.response?.status === 401 && request && !request._retry) {
+    if (await refreshAccessToken()) {
+      return apiClient({ ...request, _retry: true } as AxiosRequestConfig);
+    }
+    session.end();
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login';
+    }
+  }
+
+  return Promise.reject(toAPIError(error));
+});
+
+let refreshing: Promise<boolean> | null = null;
+
+/** Renew the access token. Requests that fail at the same time share one renewal. */
+function refreshAccessToken(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const refresh = session.getRefreshToken();
+    if (!refresh) return false;
+    try {
+      const { data } = await axios.post(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.AUTH.REFRESH}`, { refresh });
+      if (!data.access) return false;
+      session.setAccessToken(data.access);
+      return true;
+    } catch (error) {
+      console.error('Token refresh failed:', error);
+      return false;
+    }
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+/**
+ * The server puts its messages in `detail`, `error` or `message`, and those about
+ * fields in `details`, `errors` or directly in the answer.
+ */
+function toAPIError(error: AxiosError): APIError {
+  const body = error.response?.data;
+  const data = (body && typeof body === 'object' ? body : {}) as Record<string, any>;
+
+  const isFieldList = (value: unknown) => Array.isArray(value) || typeof value === 'string';
+  let errors: Record<string, string[]> = {};
+  const details = data.errors ?? data.details;
+  if (details && typeof details === 'object' && !Array.isArray(details)) {
+    errors = { ...details };
+  } else if (details) {
+    errors = { detail: [details].flat().map(String) };
+  } else {
+    for (const [field, messages] of Object.entries(data)) {
+      if (!['detail', 'error', 'message'].includes(field) && Array.isArray(messages)) {
+        errors[field] = messages;
+      }
+    }
+  }
+  if (typeof data.detail === 'string') {
+    errors.detail = [data.detail];
+  }
+  for (const [field, messages] of Object.entries(errors)) {
+    if (isFieldList(messages)) errors[field] = [messages].flat().map(String);
+  }
+
+  const message = [data.detail, data.error, data.message].find((text) => text && typeof text === 'string');
+  return {
+    message: message || error.message || 'An error occurred',
+    status: error.response?.status ?? 0,
+    errors,
+  };
+}
+
+/**
+ * fetch() from the API with the user's token, for answers that are read while they arrive.
+ * An expired token is renewed. Other errors are left to the caller, as with fetch().
+ */
+export async function fetchWithAuth(url: string, init: RequestInit = {}): Promise<Response> {
+  const send = () => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', session.getAuthorization() ?? '');
+    return fetch(`${API_CONFIG.BASE_URL}${url}`, { ...init, headers });
+  };
+
+  const response = await send();
+  return response.status === 401 && (await refreshAccessToken()) ? send() : response;
+}
 
 /**
  * API Client Methods
  */
 export const api = {
-  /**
-   * GET request
-   */
-  get: <T = any>(url: string, config?: AxiosRequestConfig): Promise<T> => {
-    return apiClient.get<T>(url, config).then(res => res.data);
-  },
+  get: <T = any>(url: string, config?: AxiosRequestConfig): Promise<T> =>
+    apiClient.get<T>(url, config).then((response) => response.data),
 
-  /**
-   * POST request
-   */
-  post: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> => {
-    return apiClient.post<T>(url, data, config).then(res => res.data);
-  },
+  post: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> =>
+    apiClient.post<T>(url, data, config).then((response) => response.data),
 
-  /**
-   * PUT request
-   */
-  put: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> => {
-    return apiClient.put<T>(url, data, config).then(res => res.data);
-  },
+  put: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> =>
+    apiClient.put<T>(url, data, config).then((response) => response.data),
 
-  /**
-   * PATCH request
-   */
-  patch: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> => {
-    return apiClient.patch<T>(url, data, config).then(res => res.data);
-  },
+  patch: <T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> =>
+    apiClient.patch<T>(url, data, config).then((response) => response.data),
 
-  /**
-   * DELETE request
-   */
-  delete: <T = any>(url: string, config?: AxiosRequestConfig): Promise<T> => {
-    return apiClient.delete<T>(url, config).then(res => res.data);
-  },
+  delete: <T = any>(url: string, config?: AxiosRequestConfig): Promise<T> =>
+    apiClient.delete<T>(url, config).then((response) => response.data),
 
-  /**
-   * Request with full response (for pagination, headers, etc.)
-   */
-  request: <T = any>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> => {
-    return apiClient.request<T>(config);
-  },
+  /** Request with the full response, for its headers or status. */
+  request: <T = any>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> => apiClient.request<T>(config),
 };
 
 export default api;

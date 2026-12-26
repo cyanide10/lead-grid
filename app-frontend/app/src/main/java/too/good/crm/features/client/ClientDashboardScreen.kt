@@ -30,7 +30,7 @@ fun ClientDashboardScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val profileViewModel = remember { too.good.crm.features.profile.ProfileViewModel(context) }
-    val dashboardViewModel = remember { ClientDashboardViewModel(context) }
+    val dashboardViewModel = remember { ClientDashboardViewModel() }
     val authRepository = remember { too.good.crm.data.repository.AuthRepository(context) }
     val profileState by profileViewModel.uiState.collectAsState()
     val dashboardState by dashboardViewModel.uiState.collectAsState()
@@ -53,58 +53,10 @@ fun ClientDashboardScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    // Update user session with new profile data
-                    val profiles = user.profiles ?: emptyList()
-                    val primaryProfile = user.primaryProfile ?: profile
-                    
-                    val hasCustomerProfile = profiles.any { it.profileType == "customer" }
-                    val hasVendorProfile = profiles.any {
-                        it.profileType == "employee" || it.profileType == "vendor"
-                    }
-                    
-                    val userRole = when {
-                        hasCustomerProfile && hasVendorProfile -> too.good.crm.data.UserRole.BOTH
-                        hasCustomerProfile -> too.good.crm.data.UserRole.CLIENT
-                        hasVendorProfile -> too.good.crm.data.UserRole.VENDOR
-                        else -> too.good.crm.data.UserRole.CLIENT
-                    }
-                    
-                    // Update active mode based on new profile type
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        "customer" -> ActiveMode.CLIENT
-                        else -> ActiveMode.VENDOR
-                    }
-                    
-                    // Update UserSession
-                    UserSession.currentProfile = too.good.crm.data.AppUserProfile(
-                        id = user.id,
-                        name = "${user.firstName} ${user.lastName}",
-                        email = user.email,
-                        role = userRole,
-                        organizationId = primaryProfile.organizationId ?: 0,
-                        organizationName = primaryProfile.organizationName 
-                            ?: primaryProfile.organization?.name 
-                            ?: "Unknown",
-                        activeMode = newMode
-                    )
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    
-                    // Navigate based on profile type
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        "employee", "vendor" -> onNavigate("dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { error ->
-                    // Error is already handled in ProfileViewModel
-                }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         onModeChanged = { newMode ->
             activeMode = newMode
@@ -201,8 +153,8 @@ fun ClientDashboardScreen(
             // Order stats
             val orderStats = dashboardState.orderStats
             val activeOrders = (orderStats?.byStatus?.pending ?: 0) + 
-                              (orderStats?.byStatus?.processing ?: 0) +
-                              (orderStats?.byStatus?.confirmed ?: 0)
+                              (orderStats?.byStatus?.inProgress ?: 0) +
+                              (orderStats?.byStatus?.approved ?: 0)
             ClientMetricCard(
                 title = "ACTIVE ORDERS",
                 value = activeOrders.toString(),

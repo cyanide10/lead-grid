@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.repository.DashboardStatsRepository
 import too.good.crm.data.model.DashboardStats
 
@@ -45,52 +45,11 @@ class DashboardViewModel : ViewModel() {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             }
             
-            when (val result = repository.getDashboardStats()) {
-                is NetworkResult.Success -> {
-                    _uiState.value = _uiState.value.copy(
-                        stats = result.data,
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = null
-                    )
-                }
-                is NetworkResult.Error -> {
-                    // Clean up error message - remove HTML if present
-                    val cleanError = result.message
-                        ?.replace(Regex("<[^>]*>"), "") // Remove HTML tags
-                        ?.take(200) // Limit length
-                        ?: "Failed to load dashboard stats"
-
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = if (cleanError.contains("<!DOCTYPE", ignoreCase = true)) {
-                            "Backend error: Please check if server is running and accessible"
-                        } else {
-                            cleanError
-                        }
-                    )
-                }
-                is NetworkResult.Exception -> {
-                    val errorMsg = when {
-                        result.exception.message?.contains("Unable to resolve host") == true ->
-                            "Cannot reach server. Check your network and backend URL"
-                        result.exception.message?.contains("Connection refused") == true ->
-                            "Backend is not running. Start Django server with: python manage.py runserver 0.0.0.0:8000"
-                        result.exception.message?.contains("timeout") == true ->
-                            "Connection timeout. Check your network connection"
-                        result.exception.message?.contains("Unauthorized") == true ->
-                            "Please login again"
-                        else -> result.exception.message ?: "Failed to load dashboard stats"
-                    }
-
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        error = errorMsg
-                    )
-                }
-            }
+            val state = _uiState.value.copy(isLoading = false, isRefreshing = false)
+            _uiState.value = repository.getDashboardStats().fold(
+                onSuccess = { state.copy(stats = it, error = null) },
+                onFailure = { state.copy(error = it) }
+            )
         }
     }
 

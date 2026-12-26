@@ -4,34 +4,10 @@ import {
   CustomersPageLoading,
 } from '../components';
 import { ConfirmDialog, ErrorState } from '@/components/common';
-import { useCustomers, useCustomersPage, useCustomerActions } from '../hooks';
+import { useCustomersPage, useCustomerActions } from '../hooks';
 import { toaster } from '@/components/ui/toaster';
-import { useState } from 'react';
 
-/**
- * CustomersPage - Container Component
- * 
- * This component follows the Container/Presenter pattern:
- * - Fetches data using custom hooks
- * - Manages state using useCustomersPage hook
- * - Handles actions using useCustomerActions hook
- * - Delegates presentation to CustomersPageContent component
- * 
- * Responsibilities:
- * - Compose hooks together
- * - Handle error states
- * - Pass props to presentation component
- * 
- * No business logic or UI implementation details here.
- */
 const CustomersPage = () => {
-  // Call state
-  const [isCallInitiating, setIsCallInitiating] = useState(false);
-
-  // Data fetching
-  const { customers, isLoading, error, refetch } = useCustomers();
-
-  // State management & filtering
   const {
     searchQuery,
     setSearchQuery,
@@ -41,9 +17,11 @@ const CustomersPage = () => {
     setIsCreateDialogOpen,
     mappedCustomers,
     stats,
-  } = useCustomersPage(customers);
+    isLoading,
+    error,
+    refetch,
+  } = useCustomersPage();
 
-  // Action handlers
   const {
     handleEdit,
     handleDelete,
@@ -53,10 +31,10 @@ const CustomersPage = () => {
     handleBulkExport,
     deleteDialogState,
     bulkDeleteDialogState,
-  } = useCustomerActions({ onSuccess: refetch });
+  } = useCustomerActions();
 
   // Call handler - 8x8 Video integration
-  const handleCall = async (customer: any) => {
+  const handleCall = async (customer: { name: string; email: string }) => {
     if (!customer.email) {
       toaster.create({
         title: 'Cannot Call',
@@ -66,24 +44,10 @@ const CustomersPage = () => {
       return;
     }
 
-    setIsCallInitiating(true);
-    
-    try {
-      const { initiateAudioCallByEmail } = await import('@/utils/videoCallHelpers');
-      await initiateAudioCallByEmail(customer.email, customer.name);
-      
-      // Optionally refresh customer data
-      refetch();
-      
-    } catch (error: any) {
-      console.error('Error initiating call:', error);
-      
-      // Error toast is already shown by initiateCall helper
-      // Just log for debugging
-      
-    } finally {
-      setIsCallInitiating(false);
-    }
+    const { initiateAudioCallByEmail } = await import('@/utils/videoCallHelpers');
+    await initiateAudioCallByEmail(customer.email, customer.name).catch(() => {
+      // The user has been told already
+    });
   };
 
   // Error state

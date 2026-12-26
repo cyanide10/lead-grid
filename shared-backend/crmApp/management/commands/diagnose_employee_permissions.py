@@ -2,7 +2,7 @@
 Management command to diagnose employee permission issues
 """
 from django.core.management.base import BaseCommand
-from crmApp.models import User, Employee, Role, Permission, UserRole, RolePermission, UserProfile
+from crmApp.models import User, Employee, Permission, UserRole, UserProfile
 from crmApp.services import RBACService
 
 

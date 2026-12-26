@@ -25,7 +25,6 @@ export function useGemini(): UseGeminiReturn {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<GeminiStatusResponse | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
   // Check Gemini service status on mount
   const checkStatus = useCallback(async () => {
@@ -40,24 +39,22 @@ export function useGemini(): UseGeminiReturn {
 
   // Load conversation history from backend
   const loadConversationHistory = useCallback(async (convId: string) => {
-    setIsLoadingHistory(true);
     try {
       const conversation = await geminiService.getConversation(convId);
       
       // Convert backend messages to frontend format
-      const loadedMessages: GeminiMessage[] = conversation.messages.map((msg: any, index: number) => ({
+      const loadedMessages: GeminiMessage[] = conversation.messages.map((msg, index) => ({
         id: `${convId}-${index}`,
-        role: msg.role as 'user' | 'assistant',
+        role: msg.role,
         content: msg.content,
         timestamp: new Date(msg.timestamp),
       }));
       
-      setMessages(loadedMessages);
+      // The user may already have written something
+      setMessages(prev => prev.length ? prev : loadedMessages);
     } catch (err) {
       console.error('Error loading conversation history:', err);
       // Don't set error, just continue with empty messages
-    } finally {
-      setIsLoadingHistory(false);
     }
   }, []);
 
@@ -156,7 +153,7 @@ export function useGemini(): UseGeminiReturn {
       setIsLoading(false);
       setIsStreaming(false);
     }
-  }, [messages]);
+  }, [messages, conversationId]);
 
   const clearMessages = useCallback(() => {
     setMessages([]);

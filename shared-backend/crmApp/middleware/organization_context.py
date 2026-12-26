@@ -1,108 +1,55 @@
 """
-Organization Context Middleware
-Handles organization-scoped requests for multi-tenancy
-Uses UserProfile to determine organization context based on profile type
+Knows who is making changes, for the audit log
 """
 
-import threading
-from django.utils.deprecation import MiddlewareMixin
-from crmApp.models import UserProfile, Organization
-from crmApp.utils.profile_context import (
-    get_user_active_profile,
-    get_user_accessible_organizations,
-    get_customer_vendor_organizations,
-)
+from contextlib import contextmanager
 
-# Thread-local storage for current user (for signal handlers)
-_thread_locals = threading.local()
+from asgiref.local import Local
+from django.utils.deprecation import MiddlewareMixin
+
+# Follows a request through async code and worker threads, unlike threading.local
+_current = Local()
 
 
 def get_current_user():
-    """Get the current user from thread-local storage."""
-    return getattr(_thread_locals, 'user', None)
+    """
+    Get the user who is making the changes that are being saved (for the audit log):
+    the one set with acting_as, or else the one who sent the request. None if unknown.
+    """
+    # Read from the request only now, because token authentication happens after the middleware
+    request = getattr(_current, 'request', None)
+    user = getattr(_current, 'user', None) or getattr(request, 'user', None)
+    return user if user and user.is_authenticated else None
 
 
 def set_current_user(user):
-    """Set the current user in thread-local storage."""
-    _thread_locals.user = user
+    """Say who makes the changes from here on, if that isn't the user who sent the request."""
+    _current.user = user
+
+
+@contextmanager
+def acting_as(user):
+    """Make changes in the name of a user while no request is being handled."""
+    previous_user = getattr(_current, 'user', None)
+    set_current_user(user)
+    try:
+        yield
+    finally:
+        set_current_user(previous_user)
 
 
 class OrganizationContextMiddleware(MiddlewareMixin):
     """
-    Middleware to set the active organization context for each request.
+    Remembers the request that is being handled, for get_current_user.
     
-    Uses active UserProfile to determine which organization the user is working with.
-    
-    Rules:
-    - Vendor: Uses organization from vendor profile
-    - Employee: Uses organization from employee profile (org they work for)
-    - Customer: No single organization (can access multiple vendor orgs via Customer records)
+    For the profile and organization a user is working with, use utils/profile_context.py.
+    They can't be looked up here, because token authentication happens after this.
     """
     
     def process_request(self, request):
-        """Process incoming request to set organization context"""
-        
-        # Store current user in thread-local for signal handlers
-        user_to_set = request.user if request.user.is_authenticated else None
-        set_current_user(user_to_set)
-        
-        # Debug logging
-        import logging
-        logger = logging.getLogger(__name__)
-        if request.path.startswith('/api/customers'):
-            logger.info(f"🔧 Middleware: Setting current_user to {user_to_set} (authenticated: {getattr(request.user, 'is_authenticated', False)})")
-        
-        # Skip for unauthenticated requests
-        if not request.user or not request.user.is_authenticated:
-            request.user.current_organization = None
-            request.user.active_profile = None
-            request.user.accessible_organization_ids = []
-            return None
-        
-        # Get active profile
-        active_profile = get_user_active_profile(request.user)
-        request.user.active_profile = active_profile
-        
-        if not active_profile:
-            request.user.current_organization = None
-            request.user.accessible_organization_ids = []
-            return None
-        
-        # Get organization based on profile type
-        if active_profile.profile_type in ['vendor', 'employee']:
-            # Vendor and Employee have a single organization
-            request.user.current_organization = active_profile.organization
-            request.user.accessible_organization_ids = [active_profile.organization.id] if active_profile.organization else []
-        elif active_profile.profile_type == 'customer':
-            # Customer can access multiple vendor organizations
-            from crmApp.utils.profile_context import get_customer_vendor_organizations
-            customer_orgs = get_customer_vendor_organizations(request.user)
-            request.user.current_organization = customer_orgs[0] if customer_orgs else None
-            request.user.accessible_organization_ids = [org.id for org in customer_orgs]
-        else:
-            request.user.current_organization = None
-            request.user.accessible_organization_ids = []
-        
-        # Set is_organization_owner (only vendors own their organization)
-        request.user.is_organization_owner = (
-            active_profile.profile_type == 'vendor' and 
-            active_profile.organization is not None
-        )
-        
-        return None
+        _current.request = request
     
     def process_response(self, request, response):
-        """Add organization context to response headers"""
-        
-        # Clear thread-local storage
+        _current.request = None
         set_current_user(None)
-        
-        if hasattr(request.user, 'current_organization') and request.user.current_organization:
-            response['X-Active-Organization'] = str(request.user.current_organization.id)
-            response['X-Organization-Name'] = request.user.current_organization.name
-            response['X-Is-Owner'] = str(getattr(request.user, 'is_organization_owner', False)).lower()
-        
-        if hasattr(request.user, 'active_profile') and request.user.active_profile:
-            response['X-Active-Profile-Type'] = request.user.active_profile.profile_type
-        
         return response

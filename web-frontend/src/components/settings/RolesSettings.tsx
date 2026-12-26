@@ -27,7 +27,7 @@ import {
   DialogCloseTrigger,
 } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
-import { Toaster, toaster } from '@/components/ui/toaster';
+import { toaster } from '@/components/ui/toaster';
 import { roleService, type Role, type Permission } from '@/services';
 
 const RolesSettings = () => {
@@ -57,11 +57,9 @@ const RolesSettings = () => {
     setIsLoading(true);
     try {
       const response: any = await roleService.getRoles();
-      console.log('Raw roles response:', response);
       
       // Handle paginated response or direct array
       const fetchedRoles: Role[] = Array.isArray(response) ? response : (response.results || response.data || []);
-      console.log('Parsed roles:', fetchedRoles);
       
       setRoles(fetchedRoles);
       
@@ -102,12 +100,9 @@ const RolesSettings = () => {
     try {
       setIsLoadingPermissions(true);
       const response: any = await roleService.getPermissions();
-      console.log('Raw permissions response:', response);
       
       // Handle paginated response or direct array
       const fetchedPermissions: Permission[] = Array.isArray(response) ? response : (response.results || response.data || []);
-      console.log('Parsed permissions:', fetchedPermissions);
-      console.log('Total permissions count:', fetchedPermissions.length);
       
       setPermissions(fetchedPermissions);
       
@@ -117,7 +112,6 @@ const RolesSettings = () => {
         // Call debug endpoint to see what's wrong
         try {
           const debugResponse = await roleService.debugPermissionContext();
-          console.log('🔍 Debug Context:', debugResponse);
           
           // Show helpful error message
           if (debugResponse.organizations?.length === 0) {
@@ -166,7 +160,6 @@ const RolesSettings = () => {
   const handleOpenDialog = async (role?: Role) => {
     // Ensure we have the latest permissions before opening dialog
     if (permissions.length === 0) {
-      console.log('Permissions not loaded, fetching now...');
       await fetchPermissions();
     }
     
@@ -312,7 +305,6 @@ const RolesSettings = () => {
 
   return (
     <>
-      <Toaster />
       <VStack gap={5} align="stretch">
         {/* Header */}
         <HStack justify="space-between">

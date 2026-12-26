@@ -5,7 +5,7 @@
 
 import api from '@/lib/apiClient';
 import { API_CONFIG } from '@/config/api.config';
-import type { Vendor, CreateVendorData, UpdateVendorData, VendorStats, VendorFilters, PaginatedResponse } from '../types';
+import type { Vendor, CreateVendorData, UpdateVendorData, VendorStats, VendorFilters, PaginatedResponse } from '@/types';
 
 export const vendorService = {
   /**

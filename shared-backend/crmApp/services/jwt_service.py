@@ -3,12 +3,12 @@ JWT Service for Custom Token Claims
 Generates JWT tokens with embedded RBAC context
 """
 
-from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from typing import Dict, List, Optional
 import logging
 
-from crmApp.models import UserProfile, Employee, Role, Permission, UserRole
+from crmApp.models import Employee
+from crmApp.services.rbac_service import RBACService
 from crmApp.utils.profile_context import get_user_active_profile
 
 logger = logging.getLogger(__name__)
@@ -53,60 +53,27 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token['is_superuser'] = user.is_superuser
         token['is_staff'] = user.is_staff
         
-        # Get active profile
         active_profile = get_user_active_profile(user)
+        organization = active_profile.organization if active_profile else None
+        token['profile_type'] = active_profile.profile_type if active_profile else None
+        token['profile_id'] = active_profile.id if active_profile else None
+        token['organization_id'] = organization.id if organization else None
+        token['organization_name'] = organization.name if organization else None
+        token['is_owner'] = False
+        token['roles'] = []
+        token['role_ids'] = []
+        token['permissions'] = []
         
-        if active_profile:
-            # Add profile information
-            token['profile_type'] = active_profile.profile_type
-            token['profile_id'] = active_profile.id
-            
-            # Add organization information
-            if active_profile.organization:
-                token['organization_id'] = active_profile.organization.id
-                token['organization_name'] = active_profile.organization.name
-                
-                # Determine if user is owner
-                token['is_owner'] = active_profile.profile_type == 'vendor'
-                
-                # Add roles and permissions based on profile type
-                # NOTE: Superusers and staff already have full access via is_superuser/is_staff flags
-                if active_profile.profile_type == 'employee':
-                    roles, permissions = cls._get_employee_roles_and_permissions(
-                        user, 
-                        active_profile.organization
-                    )
-                    token['roles'] = roles
-                    token['role_ids'] = list(roles.keys()) if isinstance(roles, dict) else []
-                    token['permissions'] = permissions
-                elif active_profile.profile_type == 'vendor':
-                    # Vendors have all permissions in their organization
-                    token['roles'] = ['owner']
-                    token['role_ids'] = []
-                    token['permissions'] = ['*:*']  # All permissions
-                else:
-                    # Customer has no roles/permissions
-                    token['roles'] = []
-                    token['role_ids'] = []
-                    token['permissions'] = []
-            else:
-                # No organization
-                token['organization_id'] = None
-                token['organization_name'] = None
-                token['is_owner'] = False
-                token['roles'] = []
-                token['role_ids'] = []
-                token['permissions'] = []
-        else:
-            # No active profile
-            token['profile_type'] = None
-            token['profile_id'] = None
-            token['organization_id'] = None
-            token['organization_name'] = None
-            token['is_owner'] = False
-            token['roles'] = []
-            token['role_ids'] = []
-            token['permissions'] = []
+        # Superusers and staff already have full access through their flags
+        if organization and active_profile.profile_type == 'vendor':
+            token['is_owner'] = True
+            token['roles'] = ['owner']
+            token['permissions'] = ['*:*']  # All permissions
+        elif organization and active_profile.profile_type == 'employee':
+            roles, permissions = cls._get_employee_roles_and_permissions(user, organization)
+            token['roles'] = roles
+            token['role_ids'] = list(roles)
+            token['permissions'] = permissions
         
         logger.info(f"Generated JWT for user {user.email} with profile {token.get('profile_type')}")
         
@@ -122,55 +89,15 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 - roles_dict: {role_id: role_name}
                 - permissions_list: ["resource:action", ...]
         """
-        roles_dict = {}
-        permissions_set = set()
+        if not Employee.objects.filter(user=user, organization=organization, status='active').exists():
+            return {}, []
         
-        try:
-            # Get employee record
-            employee = Employee.objects.filter(
-                user=user,
-                organization=organization,
-                status='active'
-            ).first()
-            
-            if not employee:
-                return {}, []
-            
-            # Get primary role from Employee
-            if employee.role:
-                roles_dict[employee.role.id] = employee.role.name
-                # Get permissions for this role
-                role_permissions = Permission.objects.filter(
-                    organization=organization,
-                    role_permissions__role=employee.role
-                ).values_list('resource', 'action')
-                
-                for resource, action in role_permissions:
-                    permissions_set.add(f"{resource}:{action}")
-            
-            # Get additional roles from UserRole
-            user_roles = UserRole.objects.filter(
-                user=user,
-                organization=organization,
-                is_active=True
-            ).select_related('role')
-            
-            for user_role in user_roles:
-                if user_role.role:
-                    roles_dict[user_role.role.id] = user_role.role.name
-                    # Get permissions for this role
-                    role_permissions = Permission.objects.filter(
-                        organization=organization,
-                        role_permissions__role=user_role.role
-                    ).values_list('resource', 'action')
-                    
-                    for resource, action in role_permissions:
-                        permissions_set.add(f"{resource}:{action}")
-        
-        except Exception as e:
-            logger.error(f"Error getting roles/permissions: {str(e)}", exc_info=True)
-        
-        return roles_dict, sorted(list(permissions_set))
+        roles = RBACService.get_user_roles(user, organization)
+        permissions = RBACService.get_role_permissions(user, organization).values_list('resource', 'action')
+        return (
+            {role.id: role.name for role in roles},
+            sorted(f"{resource}:{action}" for resource, action in permissions)
+        )
 
 
 class JWTService:

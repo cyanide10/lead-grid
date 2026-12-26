@@ -2,13 +2,27 @@
 RBAC ViewSets
 """
 
+import logging
+
+from django.db import transaction
+from django.db.models import Q
+from django.http import Http404
+from django.utils.text import slugify
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.db import transaction
 
-from crmApp.models import Permission, Role, RolePermission, UserRole, Employee, User
+from crmApp.models import (
+    Employee,
+    Organization,
+    Permission,
+    Role,
+    RolePermission,
+    User,
+    UserOrganization,
+    UserRole,
+)
 from crmApp.serializers import (
     PermissionSerializer,
     RoleSerializer,
@@ -16,9 +30,28 @@ from crmApp.serializers import (
     UserRoleSerializer,
 )
 from crmApp.services import RBACService
+from crmApp.viewsets.mixins import MemberResourceMixin
+
+logger = logging.getLogger(__name__)
 
 
-class PermissionViewSet(viewsets.ModelViewSet):
+class RoleManagementMixin(MemberResourceMixin):
+    """
+    Everyone in an organization can view its roles and permissions.
+    Changing them, and who has which role, needs permission for roles.
+    """
+    resource = 'role'
+    
+    def get_managed_organizations(self):
+        """Those of the user's organizations where they may update roles"""
+        return [
+            organization
+            for organization in Organization.objects.filter(id__in=self.get_member_organization_ids())
+            if RBACService.check_permission(self.request.user, organization, 'role', 'update')
+        ]
+
+
+class PermissionViewSet(RoleManagementMixin, viewsets.ModelViewSet):
     """
     ViewSet for Permission management.
     Vendors can create custom permissions for their organization.
@@ -28,187 +61,93 @@ class PermissionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     
     def get_queryset(self):
-        """Filter permissions by organization"""
-        try:
-            # Get user's organizations
-            user_orgs = self.request.user.user_organizations.filter(
-                is_active=True
-            ).values_list('organization_id', flat=True)
-            
-            # If user has no organizations, return empty queryset
-            if not user_orgs:
-                return Permission.objects.none()
-            
-            # Debug logging
-            print(f"[DEBUG] User: {self.request.user.email}")
-            print(f"[DEBUG] User organizations: {list(user_orgs)}")
-            
-            permissions = Permission.objects.filter(organization_id__in=user_orgs)
-            print(f"[DEBUG] Found {permissions.count()} permissions")
-            
-            return permissions
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in PermissionViewSet.get_queryset: {str(e)}", exc_info=True)
-            return Permission.objects.none()
+        return Permission.objects.filter(organization_id__in=self.get_member_organization_ids())
     
     def perform_create(self, serializer):
-        """Ensure permission is created for user's organization"""
-        # Get user's primary organization
-        user_org = self.request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            raise ValueError('User must belong to an organization')
-        
-        serializer.save(organization=user_org.organization)
+        serializer.save(organization=self.get_own_organization())
     
     @action(detail=False, methods=['get'])
     def by_resource(self, request):
         """Group permissions by resource"""
-        try:
-            permissions = self.get_queryset()
-            grouped = {}
-            
-            for perm in permissions:
-                if perm.resource not in grouped:
-                    grouped[perm.resource] = []
-                grouped[perm.resource].append(PermissionSerializer(perm).data)
-            
-            return Response(grouped)
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in PermissionViewSet.by_resource: {str(e)}", exc_info=True)
-            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        grouped = {}
+        for permission in PermissionSerializer(self.get_queryset(), many=True).data:
+            grouped.setdefault(permission['resource'], []).append(permission)
+        return Response(grouped)
     
     @action(detail=False, methods=['get'])
     def available_resources(self, request):
         """Get list of available resources"""
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            return Response({'resources': []})
-        
-        resources = RBACService.get_available_resources(user_org.organization)
-        return Response({'resources': resources})
+        organization = self.get_member_organization()
+        return Response({
+            'resources': RBACService.get_available_resources(organization) if organization else []
+        })
     
     @action(detail=False, methods=['get'])
     def available_actions(self, request):
         """Get list of available actions, optionally filtered by resource"""
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            return Response({'actions': []})
-        
+        organization = self.get_member_organization()
         resource = request.query_params.get('resource')
-        actions = RBACService.get_available_actions(user_org.organization, resource)
-        return Response({'actions': actions})
+        return Response({
+            'actions': RBACService.get_available_actions(organization, resource) if organization else []
+        })
     
     @action(detail=False, methods=['get'])
     def debug_context(self, request):
         """Debug endpoint to check user's organization context and permissions"""
-        from crmApp.models import UserOrganization
-        
         user = request.user
-        user_orgs = UserOrganization.objects.filter(user=user).select_related('organization')
+        memberships = UserOrganization.objects.filter(user=user).select_related('organization')
+        permissions = self.get_queryset()
         
-        debug_info = {
+        return Response({
             'user': {
                 'id': user.id,
                 'email': user.email,
                 'full_name': user.full_name,
             },
-            'organizations': [],
-            'permissions_count': 0,
-            'sample_permissions': []
-        }
-        
-        for uo in user_orgs:
-            org_perms = Permission.objects.filter(organization=uo.organization)
-            debug_info['organizations'].append({
-                'id': uo.organization.id,
-                'name': uo.organization.name,
-                'slug': uo.organization.slug,
-                'is_active': uo.is_active,
-                'is_owner': uo.is_owner,
-                'permissions_count': org_perms.count(),
-            })
-        
-        # Get active organizations
-        active_orgs = user_orgs.filter(is_active=True)
-        if active_orgs.exists():
-            active_org_ids = [uo.organization_id for uo in active_orgs]
-            all_perms = Permission.objects.filter(organization_id__in=active_org_ids)
-            debug_info['permissions_count'] = all_perms.count()
-            
-            # Get sample permissions
-            sample = all_perms[:10]
-            debug_info['sample_permissions'] = [
+            'organizations': [
                 {
-                    'id': p.id,
-                    'resource': p.resource,
-                    'action': p.action,
-                    'description': p.description,
-                    'organization_id': p.organization_id,
+                    'id': membership.organization.id,
+                    'name': membership.organization.name,
+                    'slug': membership.organization.slug,
+                    'is_active': membership.is_active,
+                    'is_owner': membership.is_owner,
+                    'permissions_count': membership.organization.permissions.count(),
                 }
-                for p in sample
+                for membership in memberships
+            ],
+            'permissions_count': permissions.count(),
+            'sample_permissions': [
+                {
+                    'id': permission.id,
+                    'resource': permission.resource,
+                    'action': permission.action,
+                    'description': permission.description,
+                    'organization_id': permission.organization_id,
+                }
+                for permission in permissions[:10]
             ]
-        
-        return Response(debug_info)
+        })
     
     @action(detail=False, methods=['post'])
     def fix_missing_permissions(self, request):
-        """Create missing default permissions for user's organizations"""
-        from crmApp.models import UserOrganization, Organization
-        from crmApp.serializers.organization import OrganizationCreateSerializer
-        
-        user = request.user
-        user_orgs = UserOrganization.objects.filter(
-            user=user,
-            is_active=True
-        ).select_related('organization')
-        
-        if not user_orgs.exists():
-            return Response(
-                {'error': 'No active organization found'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
+        """Create the default permissions for those of the user's organizations that have none"""
         results = []
         total_created = 0
         
-        for uo in user_orgs:
-            org = uo.organization
-            existing_count = Permission.objects.filter(organization=org).count()
-            
-            if existing_count == 0:
-                # Create default permissions
-                serializer = OrganizationCreateSerializer()
-                serializer._create_default_permissions(org)
-                
-                new_count = Permission.objects.filter(organization=org).count()
-                total_created += new_count
-                
-                results.append({
-                    'organization_id': org.id,
-                    'organization_name': org.name,
-                    'permissions_created': new_count,
-                    'status': 'created'
-                })
+        for organization in self.get_managed_organizations():
+            result = {
+                'organization_id': organization.id,
+                'organization_name': organization.name,
+            }
+            existing_count = organization.permissions.count()
+            if existing_count:
+                result.update(existing_permissions=existing_count, status='skipped')
             else:
-                results.append({
-                    'organization_id': org.id,
-                    'organization_name': org.name,
-                    'existing_permissions': existing_count,
-                    'status': 'skipped'
-                })
+                RBACService.create_default_permissions(organization)
+                created_count = organization.permissions.count()
+                total_created += created_count
+                result.update(permissions_created=created_count, status='created')
+            results.append(result)
         
         return Response({
             'message': f'Successfully created {total_created} permissions',
@@ -217,7 +156,7 @@ class PermissionViewSet(viewsets.ModelViewSet):
         })
 
 
-class RoleViewSet(viewsets.ModelViewSet):
+class RoleViewSet(RoleManagementMixin, viewsets.ModelViewSet):
     """
     ViewSet for Role management.
     Vendors can create custom roles and assign permissions.
@@ -232,91 +171,42 @@ class RoleViewSet(viewsets.ModelViewSet):
         return RoleSerializer
     
     def get_queryset(self):
-        """Filter roles by organization and query parameters"""
-        try:
-            user_orgs = self.request.user.user_organizations.filter(
-                is_active=True
-            ).values_list('organization_id', flat=True)
-            
-            # If user has no organizations, return empty queryset
-            if not user_orgs:
-                import logging
-                logger = logging.getLogger(__name__)
-                logger.warning(f"User {self.request.user.email} has no active organizations")
-                return Role.objects.none()
-            
-            queryset = Role.objects.filter(
-                organization_id__in=user_orgs
-            ).prefetch_related('role_permissions__permission')
-            
-            # Filter by is_active if provided in query params
-            is_active_param = self.request.query_params.get('is_active')
-            if is_active_param is not None:
-                is_active = is_active_param.lower() in ('true', '1', 'yes')
-                queryset = queryset.filter(is_active=is_active)
-            
-            # Filter by organization if provided in query params (for specific org filtering)
-            org_param = self.request.query_params.get('organization')
-            if org_param:
-                try:
-                    org_id = int(org_param)
-                    # Only filter if the org_id is in user's accessible orgs
-                    if org_id in user_orgs:
-                        queryset = queryset.filter(organization_id=org_id)
-                except (ValueError, TypeError):
-                    pass  # Ignore invalid org_id
-            
-            # Search filter if provided
-            search_param = self.request.query_params.get('search')
-            if search_param:
-                queryset = queryset.filter(
-                    name__icontains=search_param
-                ) | queryset.filter(
-                    description__icontains=search_param
-                )
-            
-            # Debug logging
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.debug(f"User {self.request.user.email} has access to organizations: {list(user_orgs)}")
-            logger.debug(f"Found {queryset.count()} roles for user")
-            
-            return queryset
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in RoleViewSet.get_queryset: {str(e)}", exc_info=True)
-            return Role.objects.none()
+        """
+        Roles in the organizations the user is a member of.
+        Query parameters: is_active, organization, search (name or description).
+        """
+        organization_ids = self.get_member_organization_ids()
+        queryset = Role.objects.filter(
+            organization_id__in=organization_ids
+        ).prefetch_related('role_permissions__permission')
+        params = self.request.query_params
+        
+        if params.get('is_active') is not None:
+            queryset = queryset.filter(is_active=params['is_active'].lower() in ('true', '1', 'yes'))
+        
+        # Ignored if it isn't one of the user's organizations
+        if params.get('organization') in {str(organization_id) for organization_id in organization_ids}:
+            queryset = queryset.filter(organization_id=params['organization'])
+        
+        if params.get('search'):
+            queryset = queryset.filter(
+                Q(name__icontains=params['search']) | Q(description__icontains=params['search'])
+            )
+        
+        return queryset
     
     def perform_create(self, serializer):
         """Create role for user's organization"""
-        user_org = self.request.user.user_organizations.filter(
-            is_active=True
-        ).first()
+        organization = self.get_own_organization()
         
-        if not user_org:
-            raise ValueError('User must belong to an organization')
-        
-        # Auto-generate slug from name
-        from django.utils.text import slugify
-        name = serializer.validated_data.get('name')
-        base_slug = slugify(name)
-        slug = base_slug
-        
-        # Ensure slug is unique within organization
+        # The slug has to be unique within the organization
+        base_slug = slug = slugify(serializer.validated_data.get('name'))
         counter = 1
-        while Role.objects.filter(
-            organization=user_org.organization,
-            slug=slug
-        ).exists():
+        while Role.objects.filter(organization=organization, slug=slug).exists():
             slug = f"{base_slug}-{counter}"
             counter += 1
         
-        # Add organization and slug to validated_data so they're available in create()
-        serializer.validated_data['organization'] = user_org.organization
-        serializer.validated_data['slug'] = slug
-        
-        serializer.save()
+        serializer.save(organization=organization, slug=slug)
     
     def create(self, request, *args, **kwargs):
         """Override create to return full role object"""
@@ -324,31 +214,13 @@ class RoleViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
             self.perform_create(serializer)
-            
-            # Return full role using RoleSerializer
-            role = serializer.instance
-            response_serializer = RoleSerializer(role)
-            headers = self.get_success_headers(response_serializer.data)
-            return Response(
-                response_serializer.data,
-                status=status.HTTP_201_CREATED,
-                headers=headers
-            )
-        except ValueError as e:
-            # Handle organization-related errors
-            return Response(
-                {'error': str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
         except Exception as e:
-            # Handle any other unexpected errors
-            import logging
-            logger = logging.getLogger(__name__)
             logger.error(f"Error creating role: {str(e)}", exc_info=True)
             return Response(
                 {'error': f'Failed to create role: {str(e)}'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        return Response(RoleSerializer(serializer.instance).data, status=status.HTTP_201_CREATED)
     
     @action(detail=True, methods=['post'])
     def assign_permission(self, request, pk=None):
@@ -414,39 +286,9 @@ class RoleViewSet(viewsets.ModelViewSet):
         """
         try:
             role = self.get_object()
-        except Exception as e:
-            # If get_object fails, provide more helpful error message
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error getting role {pk} for update_permissions: {str(e)}")
-            
-            # Check if role exists at all
-            try:
-                role_exists = Role.objects.filter(id=pk).exists()
-                if role_exists:
-                    # Role exists but user doesn't have access
-                    user_orgs = self.request.user.user_organizations.filter(
-                        is_active=True
-                    ).values_list('organization_id', flat=True)
-                    role_org = Role.objects.filter(id=pk).values_list('organization_id', flat=True).first()
-                    
-                    return Response(
-                        {
-                            'error': 'Role not found or you do not have access to it',
-                            'detail': f'The role exists but does not belong to your organization(s): {list(user_orgs)}. Role belongs to organization: {role_org}'
-                        },
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            except Exception:
-                pass
-            
-            return Response(
-                {
-                    'error': 'Role not found',
-                    'detail': 'The role does not exist or you do not have access to it.'
-                },
-                status=status.HTTP_404_NOT_FOUND
-            )
+        except Http404:
+            return self._role_not_found()
+        
         permission_ids = request.data.get('permission_ids', [])
         
         if not isinstance(permission_ids, list):
@@ -455,57 +297,39 @@ class RoleViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # Validate that all permission IDs are valid integers
         try:
-            permission_ids = [int(pid) for pid in permission_ids if pid is not None]
+            permission_ids = {int(permission_id) for permission_id in permission_ids if permission_id is not None}
         except (ValueError, TypeError) as e:
             return Response(
                 {'error': f'Invalid permission_ids format: {str(e)}'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # Check if all permission IDs belong to the role's organization
-        if permission_ids:
-            valid_permissions = Permission.objects.filter(
-                id__in=permission_ids,
-                organization=role.organization
+        permissions = Permission.objects.filter(id__in=permission_ids, organization=role.organization)
+        invalid_ids = list(permission_ids - {permission.id for permission in permissions})
+        if invalid_ids:
+            return Response(
+                {
+                    'error': f'Some permission IDs do not belong to this organization: {invalid_ids}',
+                    'invalid_ids': invalid_ids
+                },
+                status=status.HTTP_400_BAD_REQUEST
             )
-            valid_permission_ids = set(valid_permissions.values_list('id', flat=True))
-            invalid_ids = set(permission_ids) - valid_permission_ids
-            
-            if invalid_ids:
-                return Response(
-                    {
-                        'error': f'Some permission IDs do not belong to this organization: {list(invalid_ids)}',
-                        'invalid_ids': list(invalid_ids)
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
         
-        # Remove all existing permissions
         RolePermission.objects.filter(role=role).delete()
-        
-        # Add new permissions
-        if permission_ids:
-            permissions = Permission.objects.filter(
-                id__in=permission_ids,
-                organization=role.organization
-            )
-            
-            created_count = 0
-            for permission in permissions:
-                RolePermission.objects.create(
-                    role=role,
-                    permission=permission
-                )
-                created_count += 1
-        else:
-            created_count = 0
+        for permission in permissions:
+            RolePermission.objects.create(role=role, permission=permission)
         
         return Response({
-            'message': f'Updated {created_count} permissions for role.',
-            'permission_count': created_count
+            'message': f'Updated {len(permissions)} permissions for role.',
+            'permission_count': len(permissions)
         })
+    
+    def _role_not_found(self):
+        return Response({
+            'error': 'Role not found',
+            'detail': 'The role does not exist or you do not have access to it.'
+        }, status=status.HTTP_404_NOT_FOUND)
     
     @action(detail=False, methods=['post'])
     @transaction.atomic
@@ -514,111 +338,46 @@ class RoleViewSet(viewsets.ModelViewSet):
         Ensure all roles in the user's organization have at least basic permissions.
         This is a bulk operation to assign default permissions to roles without any.
         """
-        user_orgs = request.user.user_organizations.filter(
-            is_active=True
-        ).values_list('organization_id', flat=True)
-
-        if not user_orgs:
-            return Response(
-                {'error': 'User must belong to an organization'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
         roles = Role.objects.filter(
-            organization_id__in=user_orgs,
-            is_active=True
-        ).prefetch_related('role_permissions')
-
-        roles_without_permissions = [
-            role for role in roles 
-            if role.role_permissions.count() == 0
-        ]
-
-        if not roles_without_permissions:
+            organization__in=self.get_managed_organizations(),
+            is_active=True,
+            role_permissions__isnull=True
+        ).select_related('organization')
+        if not roles:
             return Response({
                 'message': 'All roles already have permissions assigned',
                 'roles_updated': 0
             })
-
-        # Default basic permissions (using singular names)
-        basic_resources = ['customer', 'activity', 'issue']
-        basic_actions = ['read', 'create', 'update']
-
-        total_permissions_assigned = 0
-        roles_updated = []
-
-        for role in roles_without_permissions:
-            org = role.organization
-            permissions_assigned = 0
-
-            for resource in basic_resources:
-                for action in basic_actions:
-                    permission = Permission.objects.filter(
-                        organization=org,
-                        resource=resource,
-                        action=action
-                    ).first()
-
-                    if permission:
-                        role_perm, created = RolePermission.objects.get_or_create(
-                            role=role,
-                            permission=permission
-                        )
-                        if created:
-                            permissions_assigned += 1
-
-            total_permissions_assigned += permissions_assigned
-            roles_updated.append({
+        
+        details = []
+        for role in roles:
+            permissions = role.organization.permissions.filter(
+                resource__in=['customer', 'activity', 'issue'],
+                action__in=['read', 'create', 'update']
+            )
+            for permission in permissions:
+                RolePermission.objects.create(role=role, permission=permission)
+            details.append({
                 'role_id': role.id,
                 'role_name': role.name,
-                'permissions_assigned': permissions_assigned
+                'permissions_assigned': len(permissions)
             })
-
+        
         return Response({
-            'message': f'Assigned permissions to {len(roles_without_permissions)} role(s)',
-            'roles_updated': len(roles_without_permissions),
-            'total_permissions_assigned': total_permissions_assigned,
-            'details': roles_updated
+            'message': f'Assigned permissions to {len(details)} role(s)',
+            'roles_updated': len(details),
+            'total_permissions_assigned': sum(role['permissions_assigned'] for role in details),
+            'details': details
         })
-
+    
     @action(detail=True, methods=['get'])
     def permissions(self, request, pk=None):
         """Get all permissions for this role"""
         try:
             role = self.get_object()
-        except Exception as e:
-            # If get_object fails, provide more helpful error message
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error getting role {pk} for permissions: {str(e)}")
-            
-            # Check if role exists at all
-            try:
-                role_exists = Role.objects.filter(id=pk).exists()
-                if role_exists:
-                    # Role exists but user doesn't have access
-                    user_orgs = self.request.user.user_organizations.filter(
-                        is_active=True
-                    ).values_list('organization_id', flat=True)
-                    role_org = Role.objects.filter(id=pk).values_list('organization_id', flat=True).first()
-                    
-                    return Response(
-                        {
-                            'error': 'Role not found or you do not have access to it',
-                            'detail': f'The role exists but does not belong to your organization(s): {list(user_orgs)}. Role belongs to organization: {role_org}'
-                        },
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            except Exception:
-                pass
-            
-            return Response(
-                {
-                    'error': 'Role not found',
-                    'detail': 'The role does not exist or you do not have access to it.'
-                },
-                status=status.HTTP_404_NOT_FOUND
-            )
+        except Http404:
+            return self._role_not_found()
+        
         permissions = Permission.objects.filter(
             role_permissions__role=role
         )
@@ -668,7 +427,7 @@ class RoleViewSet(viewsets.ModelViewSet):
         return Response({'users': user_data})
 
 
-class UserRoleViewSet(viewsets.ModelViewSet):
+class UserRoleViewSet(RoleManagementMixin, viewsets.ModelViewSet):
     """
     ViewSet for UserRole management.
     Vendors can assign additional roles to employees beyond their primary role.
@@ -679,27 +438,16 @@ class UserRoleViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         """Filter user roles by organization"""
-        user_orgs = self.request.user.user_organizations.filter(
-            is_active=True
-        ).values_list('organization_id', flat=True)
-        
         return UserRole.objects.filter(
-            organization_id__in=user_orgs
+            organization_id__in=self.get_member_organization_ids()
         ).select_related('user', 'role', 'assigned_by')
+    
+    def get_required_permission(self):
+        return 'update' if super().get_required_permission() else None
     
     def perform_create(self, serializer):
         """Create user role assignment"""
-        user_org = self.request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            raise ValueError('User must belong to an organization')
-        
-        serializer.save(
-            organization=user_org.organization,
-            assigned_by=self.request.user
-        )
+        serializer.save(organization=self.get_own_organization(), assigned_by=self.request.user)
     
     @action(detail=False, methods=['post'])
     @transaction.atomic
@@ -717,20 +465,11 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            return Response(
-                {'error': 'User must belong to an organization'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
+        organization = self.get_own_organization()
         try:
             role = Role.objects.get(
                 id=role_id,
-                organization=user_org.organization
+                organization=organization
             )
         except Role.DoesNotExist:
             return Response(
@@ -747,7 +486,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 _, created = UserRole.objects.get_or_create(
                     user=user,
                     role=role,
-                    organization=user_org.organization,
+                    organization=organization,
                     defaults={'assigned_by': request.user}
                 )
                 if created:
@@ -779,20 +518,11 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
-            return Response(
-                {'error': 'User must belong to an organization'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
+        organization = self.get_own_organization()
         deleted_count, _ = UserRole.objects.filter(
             role_id=role_id,
             user_id__in=user_ids,
-            organization=user_org.organization
+            organization=organization
         ).delete()
         
         return Response({
@@ -814,11 +544,8 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
+        organization = self.get_member_organization()
+        if not organization:
             return Response(
                 {'error': 'User must belong to an organization'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -826,7 +553,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
         
         user_roles = UserRole.objects.filter(
             role_id=role_id,
-            organization=user_org.organization,
+            organization=organization,
             is_active=True
         ).select_related('user', 'role', 'assigned_by')
         
@@ -847,11 +574,8 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        user_org = request.user.user_organizations.filter(
-            is_active=True
-        ).first()
-        
-        if not user_org:
+        organization = self.get_member_organization()
+        if not organization:
             return Response(
                 {'error': 'User must belong to an organization'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -859,7 +583,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
         
         user_roles = UserRole.objects.filter(
             user_id=user_id,
-            organization=user_org.organization,
+            organization=organization,
             is_active=True
         ).select_related('user', 'role', 'assigned_by')
         
@@ -868,7 +592,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
         try:
             employee = Employee.objects.get(
                 user_id=user_id,
-                organization=user_org.organization,
+                organization=organization,
                 status='active'
             )
             if employee.role:
@@ -905,6 +629,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
         
         try:
             user_role = self.get_queryset().get(id=user_role_id)
+            self.check_object_permissions(request, user_role)
             user_role.is_active = is_active
             user_role.save(update_fields=['is_active'])
             
@@ -931,7 +656,7 @@ class UserRoleViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def user_permissions(self, request):
         """
-        Get all permissions for a user in an organization.
+        Get all permissions for a user in an organization that the current user is a member of.
         Uses RBACService.get_user_permissions for proper permission calculation.
         
         Query params:
@@ -947,65 +672,32 @@ class UserRoleViewSet(viewsets.ModelViewSet):
                 "roles": [...]
             }
         """
-        import logging
-        logger = logging.getLogger(__name__)
-        
-        logger.info(f"========== user_permissions API called ==========")
-        logger.info(f"Request user: {request.user.email} (ID: {request.user.id})")
-        logger.info(f"Query params: {request.query_params}")
-        
         user_id = request.query_params.get('user_id')
         organization_id = request.query_params.get('organization_id')
         
-        logger.info(f"user_id: {user_id}, organization_id: {organization_id}")
-        
         if not user_id or not organization_id:
-            logger.warning("Missing user_id or organization_id")
             return Response(
                 {'error': 'user_id and organization_id query parameters are required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
         try:
-            from crmApp.models import Organization, User
             user = User.objects.get(id=user_id)
-            organization = Organization.objects.get(id=organization_id)
-            
-            logger.info(f"Found user: {user.email}, organization: {organization.name}")
+            organization = Organization.objects.filter(
+                id__in=self.get_member_organization_ids()
+            ).get(id=organization_id)
         except User.DoesNotExist:
-            logger.error(f"User not found: {user_id}")
             return Response(
                 {'error': 'User not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
         except Organization.DoesNotExist:
-            logger.error(f"Organization not found: {organization_id}")
             return Response(
                 {'error': 'Organization not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        # Get permissions using RBACService
-        logger.info("Calling RBACService.get_user_permissions...")
-        permissions = RBACService.get_user_permissions(user, organization)
-        logger.info(f"RBACService returned {len(permissions)} permissions")
-        logger.info(f"Permissions: {permissions}")
-        
-        # Get roles for the user
-        logger.info("Calling RBACService.get_user_roles...")
-        roles = RBACService.get_user_roles(user, organization)
-        logger.info(f"RBACService returned {len(roles)} roles")
-        
-        # Serialize roles
-        from crmApp.serializers import RoleSerializer
-        roles_data = RoleSerializer(roles, many=True).data
-        
-        response_data = {
-            'permissions': permissions,
-            'roles': roles_data,
-        }
-        
-        logger.info(f"Returning response with {len(permissions)} permissions and {len(roles_data)} roles")
-        logger.info(f"========== user_permissions API complete ==========")
-        
-        return Response(response_data)
+        return Response({
+            'permissions': RBACService.get_user_permissions(user, organization),
+            'roles': RoleSerializer(RBACService.get_user_roles(user, organization), many=True).data,
+        })

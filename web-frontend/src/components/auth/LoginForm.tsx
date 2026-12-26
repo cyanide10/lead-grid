@@ -9,7 +9,7 @@ import {
   Text,
   Link,
 } from "@chakra-ui/react";
-import { Toaster, toaster } from "../ui/toaster";
+import { toaster } from "../ui/toaster";
 import { Field } from "../ui/field";
 import { FiEye, FiEyeOff, FiZap } from "react-icons/fi";
 import { useAuth } from "@/hooks";
@@ -135,7 +135,6 @@ const LoginForm = () => {
 
   return (
     <>
-      <Toaster />
       <VStack gap={6} w="full">
         {/* Logo */}
         <Box 

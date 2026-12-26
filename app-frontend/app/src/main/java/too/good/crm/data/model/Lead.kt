@@ -9,7 +9,7 @@ import com.google.gson.annotations.SerializedName
 data class Lead(
     val id: Int,
     val organization: Int?,
-    val code: String,
+    val code: String?,
     val name: String,
     @SerializedName("organization_name") val organizationName: String?,
     @SerializedName("job_title") val jobTitle: String?,
@@ -48,7 +48,7 @@ data class Lead(
  */
 data class LeadListItem(
     val id: Int,
-    val code: String,
+    val code: String?,
     val name: String,
     val email: String?,
     val phone: String?,
@@ -118,7 +118,7 @@ data class LeadsListResponse(
 )
 
 /**
- * Response for single lead
+ * Response of the actions on a lead
  */
 data class LeadResponse(
     val lead: Lead

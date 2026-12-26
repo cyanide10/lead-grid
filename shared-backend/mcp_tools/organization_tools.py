@@ -4,7 +4,7 @@ Organization and User Context Tools for MCP Server
 
 import logging
 from typing import Dict, Any, List
-from crmApp.models import Organization, UserProfile
+from crmApp.models import Organization
 from crmApp.serializers import OrganizationSerializer
 
 logger = logging.getLogger(__name__)

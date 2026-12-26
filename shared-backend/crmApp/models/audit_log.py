@@ -201,17 +201,9 @@ class AuditLog(TimestampedModel):
             
             # Get active profile type
             if not kwargs.get('user_profile_type'):
-                active_profile = getattr(user, 'active_profile', None)
-                if active_profile:
-                    kwargs['user_profile_type'] = active_profile.profile_type
-                else:
-                    # Fallback: check all profiles
-                    from crmApp.models import UserProfile
-                    profile = UserProfile.objects.filter(
-                        user=user,
-                        status='active'
-                    ).first()
-                    kwargs['user_profile_type'] = profile.profile_type if profile else 'unknown'
+                from crmApp.utils.profile_context import get_user_active_profile
+                profile = get_user_active_profile(user)
+                kwargs['user_profile_type'] = profile.profile_type if profile else 'unknown'
         
         return cls.objects.create(**kwargs)
 

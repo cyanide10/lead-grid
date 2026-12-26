@@ -3,7 +3,6 @@ Linear sync mixin for Issue-related viewsets.
 """
 
 from django.utils import timezone
-from crmApp.services.linear_service import LinearService
 import logging
 
 logger = logging.getLogger(__name__)

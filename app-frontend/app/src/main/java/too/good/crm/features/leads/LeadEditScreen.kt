@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import too.good.crm.data.NetworkResult
+import too.good.crm.data.fold
 import too.good.crm.data.model.CreateLeadRequest
 import too.good.crm.data.model.Lead
 import too.good.crm.data.repository.LeadRepository
@@ -68,39 +68,31 @@ fun LeadEditScreen(
         error = null
         val leadIdInt = leadId.toIntOrNull()
         if (leadIdInt != null) {
-            when (val result = repository.getLead(leadIdInt)) {
-                is NetworkResult.Success -> {
-                    lead = result.data
+            repository.getLead(leadIdInt).fold(
+                onSuccess = {
+                    lead = it
                     // Populate form fields
-                    name = result.data.name
-                    email = result.data.email ?: ""
-                    phone = result.data.phone ?: ""
-                    organization = result.data.organizationName ?: ""
-                    jobTitle = result.data.jobTitle ?: ""
-                    source = result.data.source ?: "website"
-                    estimatedValue = result.data.estimatedValue ?: ""
-                    leadScore = result.data.leadScore?.toString() ?: ""
-                    address = result.data.address ?: ""
-                    city = result.data.city ?: ""
-                    state = result.data.state ?: ""
-                    country = result.data.country ?: ""
-                    postalCode = result.data.postalCode ?: ""
-                    notes = result.data.notes ?: ""
-                    isLoading = false
-                }
-                is NetworkResult.Error -> {
-                    error = result.message
-                    isLoading = false
-                }
-                is NetworkResult.Exception -> {
-                    error = result.exception.message ?: "Unknown error occurred"
-                    isLoading = false
-                }
-            }
+                    name = it.name
+                    email = it.email ?: ""
+                    phone = it.phone ?: ""
+                    organization = it.organizationName ?: ""
+                    jobTitle = it.jobTitle ?: ""
+                    source = it.source ?: "website"
+                    estimatedValue = it.estimatedValue ?: ""
+                    leadScore = it.leadScore?.toString() ?: ""
+                    address = it.address ?: ""
+                    city = it.city ?: ""
+                    state = it.state ?: ""
+                    country = it.country ?: ""
+                    postalCode = it.postalCode ?: ""
+                    notes = it.notes ?: ""
+                },
+                onFailure = { error = it }
+            )
         } else {
             error = "Invalid lead ID"
-            isLoading = false
         }
+        isLoading = false
     }
     
     // Validation
@@ -543,38 +535,28 @@ fun LeadEditScreen(
                                                 organization = lead?.organization,
                                                 name = name,
                                                 email = email.ifBlank { null },
-                                                phone = phone.ifBlank { null },
-                                                organizationName = organization.ifBlank { null },
-                                                jobTitle = jobTitle.ifBlank { null },
+                                                phone = phone,
+                                                organizationName = organization,
+                                                jobTitle = jobTitle,
                                                 source = source,
                                                 estimatedValue = estimatedValue.ifBlank { null },
                                                 leadScore = leadScore.toIntOrNull(),
-                                                address = address.ifBlank { null },
-                                                city = city.ifBlank { null },
-                                                state = state.ifBlank { null },
-                                                postalCode = postalCode.ifBlank { null },
-                                                country = country.ifBlank { null },
-                                                notes = notes.ifBlank { null }
+                                                address = address,
+                                                city = city,
+                                                state = state,
+                                                postalCode = postalCode,
+                                                country = country,
+                                                notes = notes
                                             )
                                             
-                                            when (repository.updateLead(leadIdInt, request)) {
-                                                is NetworkResult.Success -> {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Lead updated successfully",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                            val message = repository.updateLead(leadIdInt, request).fold(
+                                                onSuccess = {
                                                     onBack()
-                                                }
-                                                is NetworkResult.Error -> {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Failed to update lead",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                                else -> {}
-                                            }
+                                                    "Lead updated successfully"
+                                                },
+                                                onFailure = { it }
+                                            )
+                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                                         } else {
                                             Toast.makeText(
                                                 context,

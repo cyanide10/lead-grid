@@ -18,7 +18,12 @@ data class Customer(
 enum class CustomerStatus {
     ACTIVE,
     INACTIVE,
-    PENDING
+    PROSPECT,
+    VIP;
+    
+    companion object {
+        fun of(value: String?): CustomerStatus = entries.find { it.name.equals(value, ignoreCase = true) } ?: ACTIVE
+    }
 }
 
 object CustomerSampleData {

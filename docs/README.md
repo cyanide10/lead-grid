@@ -1,6 +1,6 @@
 # Documentation
 
-Everything here was written from the code, not from earlier notes. Setup steps and backend behaviour were tested on 2026-12-26 against commit `3b5600e` (Windows, Python 3.12, Node 26). The Android app was not built as part of that check.
+Everything here was written from the code, not from earlier notes. Setup steps and backend behaviour were tested on 2026-12-26 and 27 (Windows, Python 3.12, Node 26). The Android code was compiled and its API calls were tested against the backend, but the app wasn't built with Gradle or run on a device.
 
 **Planning the rework? Start with [Known issues](known-issues.md).** It lists what is broken today, how each problem was confirmed, and a suggested order of work.
 

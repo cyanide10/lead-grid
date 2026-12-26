@@ -503,6 +503,41 @@ class LinearService:
         }
         return priority_map.get(linear_priority, 'medium')
     
+    def map_linear_state_to_crm(self, state: Dict[str, Any]) -> Optional[str]:
+        """
+        Map a Linear state to an issue status: by its type, or else by its name
+        
+        Args:
+            state: Linear state with a type, a name, or both
+            
+        Returns:
+            Issue status, or None if neither is known
+        """
+        status_by_type = {
+            'started': 'in_progress',
+            'completed': 'resolved',
+            'canceled': 'closed',
+        }
+        status_by_name = {
+            'backlog': 'open',
+            'todo': 'open',
+            'triage': 'open',
+            'unstarted': 'open',
+            'in progress': 'in_progress',
+            'in review': 'in_progress',
+            'started': 'in_progress',
+            'done': 'resolved',
+            'completed': 'resolved',
+            'resolved': 'resolved',
+            'canceled': 'closed',
+            'cancelled': 'closed',
+            'duplicate': 'closed',
+        }
+        return (
+            status_by_type.get((state.get('type') or '').lower())
+            or status_by_name.get((state.get('name') or '').lower())
+        )
+    
     def get_viewer(self) -> Dict[str, Any]:
         """
         Get current user (viewer) information

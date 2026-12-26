@@ -10,14 +10,14 @@ import too.good.crm.data.safeApiCall
  * Handles phone verification for Telegram bot linking
  */
 class TelegramRepository {
-    private val apiService = ApiClient.telegramApiService
+    private val apiService get() = ApiClient.telegramApiService
     
     /**
      * Send verification code to phone number
      */
     suspend fun sendVerificationCode(
         phoneNumber: String,
-        telegramChatId: Int? = null
+        telegramChatId: Long? = null
     ): NetworkResult<SendVerificationCodeResponse> = safeApiCall {
         apiService.sendVerificationCode(
             SendVerificationCodeRequest(
@@ -33,7 +33,7 @@ class TelegramRepository {
     suspend fun verifyPhoneCode(
         phoneNumber: String,
         verificationCode: String,
-        telegramChatId: Int
+        telegramChatId: Long
     ): NetworkResult<VerifyPhoneCodeResponse> = safeApiCall {
         apiService.verifyPhoneCode(
             VerifyPhoneCodeRequest(

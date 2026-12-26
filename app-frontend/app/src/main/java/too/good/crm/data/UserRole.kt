@@ -2,6 +2,8 @@ package too.good.crm.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import too.good.crm.data.model.User
+import too.good.crm.data.model.UserProfile
 
 enum class UserRole {
     VENDOR,
@@ -44,7 +46,6 @@ object UserSession {
 
     fun initialize(context: Context) {
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        android.util.Log.d("UserSession", "SharedPreferences initialized")
     }
 
     var currentProfile: AppUserProfile?
@@ -53,7 +54,6 @@ object UserSession {
             _currentProfile = value
             _currentProfileState.value = value
             _activeMode = value?.activeMode ?: ActiveMode.VENDOR
-            android.util.Log.d("UserSession", "Profile set: userId=${value?.id}, name=${value?.name}, authenticated=${value != null}")
             
             // Persist to SharedPreferences
             if (value != null) {
@@ -68,6 +68,12 @@ object UserSession {
         }
     
     /**
+     * The dashboard for the active mode
+     */
+    val homeRoute: String
+        get() = if (_activeMode == ActiveMode.CLIENT) "client-dashboard" else "dashboard"
+    
+    /**
      * Check if user is authenticated
      */
     val isAuthenticated: Boolean
@@ -78,6 +84,29 @@ object UserSession {
      */
     val userId: Int?
         get() = _currentProfile?.id
+
+    /**
+     * Set the signed-in user and the profile they use
+     */
+    fun start(user: User, profile: UserProfile) {
+        val types = user.profiles.orEmpty().map { it.profileType }
+        val isCustomer = "customer" in types
+        val isStaff = "vendor" in types || "employee" in types
+        
+        currentProfile = AppUserProfile(
+            id = user.id,
+            name = "${user.firstName} ${user.lastName}".trim(),
+            email = user.email,
+            role = when {
+                isCustomer && isStaff -> UserRole.BOTH
+                isStaff -> UserRole.VENDOR
+                else -> UserRole.CLIENT
+            },
+            organizationId = profile.organizationId ?: 0,
+            organizationName = profile.organizationName ?: profile.organization?.name ?: "Unknown",
+            activeMode = if (profile.profileType == "customer") ActiveMode.CLIENT else ActiveMode.VENDOR
+        )
+    }
 
     fun canSwitchMode(): Boolean {
         return _currentProfile?.role == UserRole.BOTH
@@ -105,7 +134,6 @@ object UserSession {
         _currentProfileState.value = null
         _activeMode = ActiveMode.VENDOR
         clearPreferences()
-        android.util.Log.d("UserSession", "Session cleared")
     }
 
     /**
@@ -113,9 +141,6 @@ object UserSession {
      * Should be called on app start
      */
     fun restoreSession() {
-        android.util.Log.d("UserSession", "=== RESTORING SESSION ===")
-        android.util.Log.d("UserSession", "prefs initialized: ${prefs != null}")
-        
         if (prefs == null) {
             android.util.Log.e("UserSession", "SharedPreferences is null! Call initialize() first")
             return
@@ -123,7 +148,6 @@ object UserSession {
         
         prefs?.let { preferences ->
             val userId = preferences.getInt(KEY_USER_ID, -1)
-            android.util.Log.d("UserSession", "Loaded userId from prefs: $userId")
             
             if (userId != -1) {
                 val name = preferences.getString(KEY_USER_NAME, "") ?: ""
@@ -132,8 +156,6 @@ object UserSession {
                 val orgId = preferences.getInt(KEY_ORG_ID, 0)
                 val orgName = preferences.getString(KEY_ORG_NAME, "") ?: ""
                 val activeModeStr = preferences.getString(KEY_ACTIVE_MODE, "VENDOR") ?: "VENDOR"
-
-                android.util.Log.d("UserSession", "Loaded from prefs - name: $name, email: $email, role: $roleStr, orgId: $orgId, mode: $activeModeStr")
 
                 val role = try { UserRole.valueOf(roleStr) } catch (e: Exception) { 
                     android.util.Log.w("UserSession", "Invalid role: $roleStr, defaulting to CLIENT")
@@ -155,12 +177,6 @@ object UserSession {
                 )
                 _currentProfileState.value = _currentProfile
                 _activeMode = activeMode
-
-                android.util.Log.d("UserSession", "✅ Session restored successfully: userId=$userId, name=$name, email=$email")
-                android.util.Log.d("UserSession", "_currentProfile is now: ${_currentProfile?.id}")
-                android.util.Log.d("UserSession", "_currentProfileState.value is now: ${_currentProfileState.value?.id}")
-            } else {
-                android.util.Log.d("UserSession", "❌ No saved session found (userId was -1)")
             }
         }
     }
@@ -176,7 +192,6 @@ object UserSession {
             putString(KEY_ACTIVE_MODE, profile.activeMode.name)
             apply()
         }
-        android.util.Log.d("UserSession", "Session saved to preferences")
     }
 
     private fun clearPreferences() {

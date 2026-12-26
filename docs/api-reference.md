@@ -73,7 +73,7 @@ Routes are defined in `shared-backend/crmApp/urls.py`. While the server is runni
 
 | Endpoint | Purpose |
 |---|---|
-| `messages/` | Messages; actions `send`, `{id}/mark_read`, `unread_count`, `recipients`, `with_user` |
+| `messages/` | Messages, read-only; actions `send`, `{id}/mark_read`, `unread_count`, `recipients`, `with_user` |
 | `conversations/` | Conversations |
 | `notification-preferences/me/` | Own preferences |
 | `POST pusher/auth/` | Authorize a Pusher channel |
@@ -89,7 +89,7 @@ Routes are defined in `shared-backend/crmApp/urls.py`. While the server is runni
 
 ## WebSocket
 
-`ws://localhost:8000/ws/video-call/<user_id>/` delivers call events. It doesn't check who is connecting.
+`ws://localhost:8000/ws/video-call/<user_id>/` delivers call events. Browsers can't send a header with it, so pass the token as a subprotocol: `new WebSocket(url, ['bearer', token])`. Users can only connect with their own ID.
 
 ## Other paths
 

@@ -58,7 +58,7 @@ export interface Activity {
   // Note fields
   is_pinned?: boolean;
   
-  created_by: number;
+  created_by?: number;
   created_at: string;
   updated_at: string;
 }

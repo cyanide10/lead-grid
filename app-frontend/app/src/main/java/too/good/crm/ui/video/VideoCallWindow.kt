@@ -22,8 +22,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.jitsi.meet.sdk.JitsiMeetActivity
 import org.jitsi.meet.sdk.JitsiMeetConferenceOptions
-import too.good.crm.data.models.CallStatus
-import too.good.crm.data.models.VideoCallSession
+import too.good.crm.data.model.CallStatus
+import too.good.crm.data.model.VideoCallSession
 import java.net.URL
 
 /**
@@ -55,14 +55,6 @@ fun VideoCallWindow(
         callSession.initiatorName
     }
     
-    Log.d("VideoCallWindow", "=== VideoCallWindow RENDERING ===")
-    Log.d("VideoCallWindow", "Call ID: ${callSession.id}")
-    Log.d("VideoCallWindow", "Status: ${callSession.status}")
-    Log.d("VideoCallWindow", "isPending: $isPending, isActive: $isActive")
-    Log.d("VideoCallWindow", "isInitiator: $isInitiator, currentUserId: $currentUserId")
-    Log.d("VideoCallWindow", "Initiator: ${callSession.initiator}, Recipient: ${callSession.recipient}")
-    Log.d("VideoCallWindow", "Other party: $otherPartyName")
-    
     // Extract JWT token and room info
     val jwtToken = callSession.jitsiUrl.jwtToken
     val roomName = callSession.jitsiUrl.roomName ?: callSession.roomName
@@ -85,7 +77,6 @@ fun VideoCallWindow(
             when {
                 // Pending Call - Show incoming/outgoing UI
                 isPending -> {
-                    Log.d("VideoCallWindow", "Showing IncomingCallUI - isInitiator: $isInitiator, otherParty: $otherPartyName")
                     IncomingCallUI(
                         callSession = callSession,
                         otherPartyName = otherPartyName,
@@ -98,7 +89,6 @@ fun VideoCallWindow(
                 // Active Call - Show Jitsi Meet video
                 // For public server (meet.jit.si), jwtToken will be null - that's expected!
                 isActive && !hasJwtError -> {
-                    Log.d("VideoCallWindow", "✅ Showing JitsiMeetCallUI - token: ${if (jwtToken != null) "present" else "none (public server)"}, room: $roomName")
                     JitsiMeetCallUI(
                         context = context,
                         jwtToken = jwtToken,
@@ -307,21 +297,14 @@ private fun JitsiMeetCallUI(
     
     LaunchedEffect(Unit) {
         if (!jitsiLaunched) {
-            Log.d("VideoCallWindow", "Starting Jitsi Meet call")
-            Log.d("VideoCallWindow", "Room: $roomName")
-            Log.d("VideoCallWindow", "Server: $serverDomain")
-            
             try {
                 // Launch Jitsi Meet activity with JWT token (if provided)
-                Log.d("VideoCallWindow", "Building Jitsi options with audio/video enabled")
-                Log.d("VideoCallWindow", "JWT Token: ${if (jwtToken.isNullOrEmpty()) "NOT PROVIDED (public server)" else "PROVIDED"}")
-                
                 val optionsBuilder = JitsiMeetConferenceOptions.Builder()
                     .setServerURL(URL("https://$serverDomain"))
                     .setRoom(roomName)
-                    .setAudioOnly(callSession.callType == too.good.crm.data.models.CallType.AUDIO)
+                    .setAudioOnly(callSession.callType == too.good.crm.data.model.CallType.AUDIO)
                     .setAudioMuted(false)  // Start with audio UNMUTED
-                    .setVideoMuted(callSession.callType == too.good.crm.data.models.CallType.AUDIO)
+                    .setVideoMuted(callSession.callType == too.good.crm.data.model.CallType.AUDIO)
                     // Feature flags for better call experience
                     .setFeatureFlag("welcomepage.enabled", false)
                     .setFeatureFlag("prejoinpage.enabled", false)
@@ -339,17 +322,12 @@ private fun JitsiMeetCallUI(
                 // Only set JWT token if provided (8x8 server needs it, public server doesn't)
                 if (!jwtToken.isNullOrEmpty()) {
                     optionsBuilder.setToken(jwtToken)
-                    Log.d("VideoCallWindow", "Using authenticated server with JWT token")
-                } else {
-                    Log.d("VideoCallWindow", "Using public Jitsi server (no JWT token)")
                 }
                 
                 val options = optionsBuilder.build()
                 
-                Log.d("VideoCallWindow", "Jitsi options: audioOnly=${callSession.callType == too.good.crm.data.models.CallType.AUDIO}, audioMuted=false")
                 JitsiMeetActivity.launch(context, options)
                 jitsiLaunched = true
-                Log.d("VideoCallWindow", "✅ Jitsi Meet launched successfully")
             } catch (e: Exception) {
                 Log.e("VideoCallWindow", "❌ Failed to start Jitsi Meet", e)
                 android.widget.Toast.makeText(context, "Failed to start video call: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
@@ -387,15 +365,6 @@ private fun JitsiMeetCallUI(
                 color = Color.White.copy(alpha = 0.7f),
                 fontSize = 14.sp
             )
-        }
-    }
-    
-    DisposableEffect(Unit) {
-        onDispose {
-            Log.d("VideoCallWindow", "JitsiMeetCallUI disposed")
-            // Note: JitsiMeetActivity handles its own lifecycle
-            // We don't need to manually dispose the view here
-            Log.d("VideoCallWindow", "Jitsi view cleanup")
         }
     }
 }

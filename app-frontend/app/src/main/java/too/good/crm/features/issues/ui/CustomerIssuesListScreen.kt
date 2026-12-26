@@ -32,7 +32,6 @@ import org.json.JSONObject
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomerIssuesListScreen(
-    organizationId: Int,
     onNavigateToCreate: () -> Unit,
     onNavigateToDetail: (Int) -> Unit,
     onNavigateBack: () -> Unit,
@@ -138,7 +137,6 @@ fun CustomerIssuesListScreen(
                         )
                     }
                     is IssueUiState.Success -> {
-                        android.util.Log.d("CustomerIssuesListScreen", "UI rendering ${state.issues.size} issues")
                         if (state.issues.isEmpty()) {
                             EmptyIssuesView(
                                 modifier = Modifier.align(Alignment.Center),
@@ -150,7 +148,6 @@ fun CustomerIssuesListScreen(
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                android.util.Log.d("CustomerIssuesListScreen", "LazyColumn items count: ${state.issues.size}")
                                 items(state.issues) { issue ->
                                     IssueCard(
                                         issue = issue,

@@ -119,7 +119,7 @@ const EmployeeTable = ({
             <Flex justify="space-between" align="start">
               <VStack align="start" gap={1} flex={1}>
                 <Text fontWeight="semibold" fontSize="md" color="gray.900">
-                  {employee.first_name} {employee.last_name}
+                  {employee.full_name}
                 </Text>
                 <Text fontSize="sm" color="gray.600">
                   {employee.job_title || 'No Job Title'}
@@ -314,7 +314,7 @@ const EmployeeTable = ({
                   )}
                   <Table.Cell px={2} py={2}>
                     <Text fontSize="sm" fontWeight="semibold" color="gray.900" whiteSpace="nowrap">
-                      {employee.first_name} {employee.last_name}
+                      {employee.full_name}
                     </Text>
                   </Table.Cell>
                   <Table.Cell px={2} py={2}>

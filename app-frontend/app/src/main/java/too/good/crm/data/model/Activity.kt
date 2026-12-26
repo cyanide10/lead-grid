@@ -1,6 +1,8 @@
 package too.good.crm.data.model
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import too.good.crm.data.api.IdAdapter
 
 /**
  * Activity Model
@@ -22,30 +24,28 @@ data class Activity(
     val description: String?,
     
     // Relationship Fields (specific FKs)
-    val customer: Int?,
+    @JsonAdapter(IdAdapter::class) val customer: Int?,
     
     @SerializedName("customer_name")
     val customerName: String?,
     
-    val lead: Int?,
+    @JsonAdapter(IdAdapter::class) val lead: Int?,
     
     @SerializedName("lead_name")
     val leadName: String?,
     
-    val deal: Int?,
+    @JsonAdapter(IdAdapter::class) val deal: Int?,
     
     @SerializedName("deal_name")
     val dealName: String?,
     
     // Assignment Fields
-    @SerializedName("assigned_to")
-    val assignedTo: Int?,
+    @SerializedName("assigned_to") @JsonAdapter(IdAdapter::class) val assignedTo: Int?,
     
     @SerializedName("assigned_to_name")
     val assignedToName: String?,
     
-    @SerializedName("created_by")
-    val createdBy: Int,
+    @SerializedName("created_by") @JsonAdapter(IdAdapter::class) val createdBy: Int?,
     
     @SerializedName("created_by_name")
     val createdByName: String?,
@@ -96,8 +96,7 @@ data class Activity(
     @SerializedName("email_from")
     val emailFrom: String?,
     
-    @SerializedName("email_attachments")
-    val emailAttachments: List<Map<String, Any>>?,
+    @SerializedName("email_attachments") val emailAttachments: List<Any>?,
     
     // Telegram-specific Fields
     @SerializedName("telegram_username")
@@ -122,7 +121,7 @@ data class Activity(
     @SerializedName("video_call_url")
     val videoCallUrl: String?,
     
-    val attendees: List<Map<String, Any>>?,
+    val attendees: List<Any>?,
     
     // Task-specific Fields
     @SerializedName("task_priority")

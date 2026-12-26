@@ -2,16 +2,83 @@
 RBAC Service for permission checking and role management
 """
 
-from typing import Optional, List
-from django.db.models import Q
-from crmApp.models import Permission, Role, UserRole, Employee, User, Organization
+from typing import List, Optional, Set
+
+from crmApp.models import Employee, Organization, Permission, Role, User, UserProfile, UserRole
+
+# What roles can allow in a new organization, by resource and action.
+# 'lead' and 'deal' are missing, so employees can't change those (see docs/known-issues.md).
+DEFAULT_PERMISSIONS = {
+    'customer': {
+        'read': 'View customers',
+        'create': 'Create customers',
+        'update': 'Update customers',
+        'delete': 'Delete customers',
+    },
+    'activity': {
+        'read': 'View activities',
+        'create': 'Create activities',
+        'update': 'Update activities',
+        'delete': 'Delete activities',
+    },
+    'employee': {
+        'read': 'View team members',
+        'create': 'Invite team members',
+        'update': 'Update team members',
+        'delete': 'Remove team members',
+    },
+    'order': {
+        'read': 'View orders',
+        'create': 'Create orders',
+        'update': 'Update orders',
+        'delete': 'Delete orders',
+    },
+    'payment': {
+        'read': 'View payments',
+        'create': 'Create payments',
+        'update': 'Update payments',
+        'delete': 'Delete payments',
+    },
+    'vendor': {
+        'read': 'View vendors',
+        'create': 'Create vendors',
+        'update': 'Update vendors',
+        'delete': 'Delete vendors',
+    },
+    'issue': {
+        'read': 'View issues',
+        'create': 'Create issues',
+        'update': 'Update issues',
+        'delete': 'Delete issues',
+    },
+    'analytics': {
+        'read': 'View analytics and reports',
+    },
+    'settings': {
+        'read': 'View settings',
+        'update': 'Update settings',
+    },
+    'role': {
+        'read': 'View roles',
+        'create': 'Create roles',
+        'update': 'Update roles',
+        'delete': 'Delete roles',
+    },
+}
 
 
 class RBACService:
-    """Service class for RBAC operations"""
+    """
+    What users may do in an organization:
+    - Superusers and staff: everything, in every organization
+    - Vendors: everything in their organization
+    - Employees: what their roles allow
+    - Customers: nothing (they only get at their own data)
+    """
     
-    @staticmethod
+    @classmethod
     def check_permission(
+        cls,
         user: User,
         organization: Organization,
         resource: str,
@@ -20,251 +87,86 @@ class RBACService:
         """
         Check if user has permission for resource:action in organization.
         
-        Rules:
-        - Superusers: Have ALL permissions across ALL organizations
-        - Staff Users: Have ALL permissions across ALL organizations
-        - Vendors: Have all permissions in their organization
-        - Employees: Have permissions based on their assigned role(s)
-        - Customers: No permissions (read-only access to their own data)
-        
         Args:
             user: User instance
             organization: Organization instance
             resource: Resource name (e.g., 'customer', 'deal', 'lead')
             action: Action name (e.g., 'create', 'read', 'update', 'delete')
-            
-        Returns:
-            bool: True if user has permission, False otherwise
         """
-        # SUPERUSER CHECK - Superusers have ALL permissions everywhere
-        if user.is_superuser:
+        if cls._may_do_everything(user, organization):
             return True
         
-        # STAFF CHECK - Staff users (admins) have ALL permissions everywhere
-        if user.is_staff:
-            return True
-        
-        from crmApp.models import UserProfile
-        
-        # Check if user is vendor - vendors have all permissions
-        # First check with exact organization match
-        vendor_profile = UserProfile.objects.filter(
-            user=user,
-            organization=organization,
-            profile_type='vendor',
-            status='active'
-        ).first()
-        
-        # If not found, check if user has any active vendor profile for this organization
-        # (in case of data inconsistencies)
-        if not vendor_profile:
-            vendor_profile = UserProfile.objects.filter(
-                user=user,
-                profile_type='vendor',
-                status='active'
-            ).select_related('organization').first()
-            
-            # Only allow if the vendor profile's organization matches
-            if vendor_profile and vendor_profile.organization_id == organization.id:
-                pass  # Use this profile
-            else:
-                vendor_profile = None
-        
-        # Also check if user owns the organization (vendor indicator)
-        if not vendor_profile and hasattr(organization, 'owner') and organization.owner == user:
-            # User owns the organization, treat as vendor
-            return True
-        
-        if vendor_profile:
-            # Vendors have all permissions in their organization
-            return True
-        
-        # Check if user is employee - employees have permissions based on role
-        employee_profile = UserProfile.objects.filter(
-            user=user,
-            organization=organization,
-            profile_type='employee',
-            status='active'
-        ).first()
-        
-        if not employee_profile:
-            # Not a vendor or employee - no permissions
-            return False
-        
-        # Get all roles for the employee in this organization
-        role_ids = set()
-        
-        # 1. Check Employee.role (primary role)
-        try:
-            employee = Employee.objects.get(
-                user=user,
-                organization=organization,
-                status='active'
-            )
-            if employee.role:
-                role_ids.add(employee.role.id)
-        except Employee.DoesNotExist:
-            # Employee profile exists but no Employee record - no permissions
-            return False
-        
-        # 2. Check UserRole assignments (additional roles)
-        user_roles = UserRole.objects.filter(
-            user=user,
-            organization=organization,
-            is_active=True
-        ).values_list('role_id', flat=True)
-        
-        role_ids.update(user_roles)
-        
-        if not role_ids:
-            # Employee has no roles assigned - no permissions
-            return False
-        
-        # Check if any of the user's roles have the required permission
-        has_permission = Permission.objects.filter(
-            organization=organization,
+        return cls.get_role_permissions(user, organization).filter(
             resource=resource,
-            action=action,
-            role_permissions__role_id__in=role_ids
+            action=action
         ).exists()
+    
+    @classmethod
+    def get_user_permissions(cls, user: User, organization: Organization) -> List[dict]:
+        """Get all permissions for a user in an organization, as dictionaries."""
+        if cls._may_do_everything(user, organization):
+            permissions = Permission.objects.filter(organization=organization)
+        else:
+            permissions = cls.get_role_permissions(user, organization)
         
-        return has_permission
+        return list(permissions.values('id', 'resource', 'action', 'description'))
+    
+    @classmethod
+    def _may_do_everything(cls, user, organization) -> bool:
+        return user.is_administrator or cls._has_active_profile(user, organization, 'vendor')
     
     @staticmethod
-    def get_user_permissions(
-        user: User,
-        organization: Organization
-    ) -> List[dict]:
-        """
-        Get all permissions for a user in an organization.
-        
-        Rules:
-        - Superusers: Return ALL permissions in the organization
-        - Staff Users: Return ALL permissions in the organization
-        - Vendors: Return all permissions in the organization
-        - Employees: Return permissions based on their assigned role(s)
-        - Others: Return empty list
-        
-        Args:
-            user: User instance
-            organization: Organization instance
-            
-        Returns:
-            List of permission dictionaries
-        """
-        # SUPERUSER or STAFF CHECK - Return all permissions
-        if user.is_superuser or user.is_staff:
-            permissions = Permission.objects.filter(
-                organization=organization
-            ).values('id', 'resource', 'action', 'description')
-            return list(permissions)
-        
-        from crmApp.models import UserProfile
-        
-        # Check if user is vendor - vendors have all permissions
-        vendor_profile = UserProfile.objects.filter(
+    def _has_active_profile(user, organization, profile_type) -> bool:
+        return UserProfile.objects.filter(
             user=user,
             organization=organization,
-            profile_type='vendor',
+            profile_type=profile_type,
             status='active'
-        ).first()
+        ).exists()
+    
+    @classmethod
+    def get_role_permissions(cls, user: User, organization: Organization):
+        """
+        Get what a user's active roles as an employee allow (a queryset of Permission).
+        Nothing, unless they have both an active employee profile and an active employee record.
+        """
+        if not (
+            cls._has_active_profile(user, organization, 'employee')
+            and Employee.objects.filter(user=user, organization=organization, status='active').exists()
+        ):
+            return Permission.objects.none()
         
-        if vendor_profile:
-            # Vendors have all permissions
-            permissions = Permission.objects.filter(
-                organization=organization
-            ).values('id', 'resource', 'action', 'description')
-            return list(permissions)
-        
-        # Check if user is employee
-        employee_profile = UserProfile.objects.filter(
-            user=user,
+        return Permission.objects.filter(
             organization=organization,
-            profile_type='employee',
-            status='active'
-        ).first()
-        
-        if not employee_profile:
-            # Not a vendor or employee - no permissions
-            return []
-        
-        # Get all roles for the employee
-        role_ids = set()
-        
-        # Employee role
-        try:
-            employee = Employee.objects.get(
-                user=user,
+            role_permissions__role__in=Role.objects.filter(
+                id__in=cls.get_role_ids(user, organization),
                 organization=organization,
-                status='active'
+                is_active=True
             )
-            if employee.role:
-                role_ids.add(employee.role.id)
-        except Employee.DoesNotExist:
-            # No employee record - no permissions
-            return []
+        ).distinct()
+    
+    @classmethod
+    def get_user_roles(cls, user: User, organization: Organization) -> List[Role]:
+        """Get all roles assigned to a user in an organization."""
+        return list(Role.objects.filter(id__in=cls.get_role_ids(user, organization)))
+    
+    @staticmethod
+    def get_role_ids(user: User, organization: Organization) -> Set[int]:
+        """Get the IDs of the user's primary role (Employee.role) and additional roles (UserRole)."""
+        primary_role = Employee.objects.filter(
+            user=user,
+            organization=organization,
+            status='active',
+            role__isnull=False
+        ).values_list('role_id', flat=True)
         
-        # User roles
-        user_roles = UserRole.objects.filter(
+        additional_roles = UserRole.objects.filter(
             user=user,
             organization=organization,
             is_active=True
         ).values_list('role_id', flat=True)
         
-        role_ids.update(user_roles)
-        
-        if not role_ids:
-            # Employee has no roles - no permissions
-            return []
-        
-        # Get all unique permissions from these roles
-        permissions = Permission.objects.filter(
-            organization=organization,
-            role_permissions__role_id__in=role_ids
-        ).distinct().values('id', 'resource', 'action', 'description')
-        
-        return list(permissions)
-    
-    @staticmethod
-    def get_user_roles(
-        user: User,
-        organization: Organization
-    ) -> List[Role]:
-        """
-        Get all roles assigned to a user in an organization.
-        Includes both Employee.role and UserRole assignments.
-        
-        Args:
-            user: User instance
-            organization: Organization instance
-            
-        Returns:
-            List of Role instances
-        """
-        role_ids = set()
-        
-        # Employee role
-        try:
-            employee = Employee.objects.get(
-                user=user,
-                organization=organization,
-                status='active'
-            )
-            if employee.role:
-                role_ids.add(employee.role.id)
-        except Employee.DoesNotExist:
-            pass
-        
-        # User roles
-        user_roles = UserRole.objects.filter(
-            user=user,
-            organization=organization,
-            is_active=True
-        ).values_list('role_id', flat=True)
-        
-        role_ids.update(user_roles)
-        
-        return list(Role.objects.filter(id__in=role_ids))
+        return {*primary_role, *additional_roles}
     
     @staticmethod
     def assign_role_to_user(
@@ -379,6 +281,18 @@ class RBACService:
                 )
         
         return role
+    
+    @staticmethod
+    def create_default_permissions(organization: Organization) -> None:
+        """Create the permissions that the roles of a new organization can have."""
+        Permission.objects.bulk_create(
+            [
+                Permission(organization=organization, resource=resource, action=action, description=description)
+                for resource, actions in DEFAULT_PERMISSIONS.items()
+                for action, description in actions.items()
+            ],
+            ignore_conflicts=True
+        )
     
     @staticmethod
     def get_available_resources(organization: Organization) -> List[str]:

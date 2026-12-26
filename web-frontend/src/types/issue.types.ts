@@ -3,7 +3,7 @@
  * Matches backend API Issue model
  */
 
-export type IssuePriority = 'low' | 'medium' | 'high' | 'critical';
+export type IssuePriority = 'low' | 'medium' | 'high' | 'urgent';
 export type IssueCategory = 'general' | 'quality' | 'delivery' | 'billing' | 'payment' | 'communication' | 'technical' | 'other';
 export type IssueStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
 

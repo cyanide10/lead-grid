@@ -1,24 +1,24 @@
 package too.good.crm.features.team
 
-import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import too.good.crm.data.models.Employee
-import too.good.crm.data.models.InviteEmployeeResponse
+import too.good.crm.data.model.Employee
+import too.good.crm.data.model.InviteEmployeeResponse
 import too.good.crm.data.repository.EmployeeRepository
 
 /**
  * ViewModel for Team Screen
  * Manages employee data and operations
  */
-class TeamViewModel(private val context: Context) : ViewModel() {
+class TeamViewModel : ViewModel() {
     
-    private val employeeRepository = EmployeeRepository(context)
+    private val employeeRepository = EmployeeRepository()
+    private var loading: Job? = null
     
     private val _uiState = MutableStateFlow<TeamUiState>(TeamUiState.Loading)
     val uiState: StateFlow<TeamUiState> = _uiState.asStateFlow()
@@ -28,10 +28,6 @@ class TeamViewModel(private val context: Context) : ViewModel() {
     
     private val _deleteState = MutableStateFlow<DeleteEmployeeState>(DeleteEmployeeState.Idle)
     val deleteState: StateFlow<DeleteEmployeeState> = _deleteState.asStateFlow()
-    
-    companion object {
-        private const val TAG = "TeamViewModel"
-    }
     
     init {
         loadEmployees()
@@ -47,43 +43,19 @@ class TeamViewModel(private val context: Context) : ViewModel() {
         search: String? = null,
         refresh: Boolean = false
     ) {
-        viewModelScope.launch {
-            try {
-                Log.d(TAG, "Loading employees")
-                if (refresh) {
-                    val currentState = _uiState.value
-                    if (currentState is TeamUiState.Success) {
-                        _uiState.value = currentState.copy(isRefreshing = true)
-                    }
-                } else {
-                    _uiState.value = TeamUiState.Loading
-                }
-                
-                val result = employeeRepository.getEmployees(
-                    organizationId = organizationId,
-                    status = status,
-                    department = department,
-                    search = search
-                )
-                
-                result.fold(
-                    onSuccess = { employees ->
-                        Log.d(TAG, "Employees loaded successfully: ${employees.size}")
-                        _uiState.value = TeamUiState.Success(employees, isRefreshing = false)
-                    },
-                    onFailure = { error ->
-                        Log.e(TAG, "Failed to load employees", error)
-                        _uiState.value = TeamUiState.Error(
-                            error.message ?: "Failed to load employees"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Error loading employees", e)
-                _uiState.value = TeamUiState.Error(
-                    e.message ?: "An error occurred"
-                )
+        // An older request must not replace the result of this one
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            val current = _uiState.value
+            _uiState.value = if (refresh && current is TeamUiState.Success) {
+                current.copy(isRefreshing = true)
+            } else {
+                TeamUiState.Loading
             }
+            _uiState.value = employeeRepository.getEmployees(organizationId, status, department, search).fold(
+                onSuccess = { TeamUiState.Success(it) },
+                onFailure = { TeamUiState.Error(it.message ?: "Failed to load employees") }
+            )
         }
     }
     
@@ -99,62 +71,28 @@ class TeamViewModel(private val context: Context) : ViewModel() {
         jobTitle: String? = null,
         roleId: Int? = null
     ) {
+        val problem = when {
+            email.isEmpty() -> "Email is required"
+            firstName.isEmpty() -> "First name is required"
+            lastName.isEmpty() -> "Last name is required"
+            !email.contains("@") || !email.contains(".") -> "Invalid email format"
+            else -> null
+        }
+        if (problem != null) {
+            _inviteState.value = InviteEmployeeState.Error(problem)
+            return
+        }
+        
         viewModelScope.launch {
-            try {
-                Log.d(TAG, "Inviting employee: $email")
-                
-                // Validate inputs
-                if (email.isEmpty()) {
-                    _inviteState.value = InviteEmployeeState.Error("Email is required")
-                    return@launch
+            _inviteState.value = InviteEmployeeState.Loading
+            employeeRepository.inviteEmployee(email, firstName, lastName, phone, department, jobTitle, roleId)
+                .onSuccess {
+                    _inviteState.value = InviteEmployeeState.Success(it)
+                    loadEmployees()
                 }
-                if (firstName.isEmpty()) {
-                    _inviteState.value = InviteEmployeeState.Error("First name is required")
-                    return@launch
+                .onFailure {
+                    _inviteState.value = InviteEmployeeState.Error(it.message ?: "Failed to invite employee")
                 }
-                if (lastName.isEmpty()) {
-                    _inviteState.value = InviteEmployeeState.Error("Last name is required")
-                    return@launch
-                }
-                
-                // Basic email validation
-                if (!email.contains("@") || !email.contains(".")) {
-                    _inviteState.value = InviteEmployeeState.Error("Invalid email format")
-                    return@launch
-                }
-                
-                _inviteState.value = InviteEmployeeState.Loading
-                
-                val result = employeeRepository.inviteEmployee(
-                    email = email,
-                    firstName = firstName,
-                    lastName = lastName,
-                    phone = phone,
-                    department = department,
-                    jobTitle = jobTitle,
-                    roleId = roleId
-                )
-                
-                result.fold(
-                    onSuccess = { response ->
-                        Log.d(TAG, "Employee invited successfully")
-                        _inviteState.value = InviteEmployeeState.Success(response)
-                        // Reload employees to show the new one
-                        loadEmployees()
-                    },
-                    onFailure = { error ->
-                        Log.e(TAG, "Failed to invite employee", error)
-                        _inviteState.value = InviteEmployeeState.Error(
-                            error.message ?: "Failed to invite employee"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Error inviting employee", e)
-                _inviteState.value = InviteEmployeeState.Error(
-                    e.message ?: "An error occurred"
-                )
-            }
         }
     }
     
@@ -163,34 +101,15 @@ class TeamViewModel(private val context: Context) : ViewModel() {
      */
     fun deleteEmployee(id: Int, name: String) {
         viewModelScope.launch {
-            try {
-                Log.d(TAG, "Deleting employee: $id")
-                _deleteState.value = DeleteEmployeeState.Loading(id)
-                
-                val result = employeeRepository.deleteEmployee(id)
-                
-                result.fold(
-                    onSuccess = {
-                        Log.d(TAG, "Employee deleted successfully")
-                        _deleteState.value = DeleteEmployeeState.Success(id, name)
-                        // Reload employees to remove the deleted one
-                        loadEmployees()
-                    },
-                    onFailure = { error ->
-                        Log.e(TAG, "Failed to delete employee", error)
-                        _deleteState.value = DeleteEmployeeState.Error(
-                            id,
-                            error.message ?: "Failed to delete employee"
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Error deleting employee", e)
-                _deleteState.value = DeleteEmployeeState.Error(
-                    id,
-                    e.message ?: "An error occurred"
-                )
-            }
+            _deleteState.value = DeleteEmployeeState.Loading(id)
+            employeeRepository.deleteEmployee(id)
+                .onSuccess {
+                    _deleteState.value = DeleteEmployeeState.Success(id, name)
+                    loadEmployees()
+                }
+                .onFailure {
+                    _deleteState.value = DeleteEmployeeState.Error(id, it.message ?: "Failed to delete employee")
+                }
         }
     }
     

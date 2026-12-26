@@ -42,7 +42,7 @@ fun TeamScreen(
     val profileState by profileViewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     
-    val teamViewModel = remember { TeamViewModel(context) }
+    val teamViewModel = remember { TeamViewModel() }
     val teamUiState by teamViewModel.uiState.collectAsState()
     
     var searchQuery by remember { mutableStateOf("") }
@@ -61,23 +61,10 @@ fun TeamScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         title = "Team",
         activeMode = activeMode,
@@ -549,7 +536,7 @@ fun TeamMemberCard(member: TeamMember) {
 }
 
 @Composable
-fun RealTeamMemberCard(employee: too.good.crm.data.models.Employee) {
+fun RealTeamMemberCard(employee: too.good.crm.data.model.Employee) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = DesignTokens.Elevation.Level1),

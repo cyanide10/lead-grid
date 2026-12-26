@@ -30,6 +30,7 @@ import { StandardButton, ConfirmDialog } from '@/components/common';
 import { SendEmailDialog, type EmailData } from '@/features/activities/components/SendEmailDialog';
 import { activityService } from '@/features/activities/services/activity.service';
 import { toaster } from '@/components/ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { useCustomer, useDeleteCustomer } from '../hooks';
 import { useProfile } from '@/contexts/ProfileContext';
 import { useIssues } from '@/features/issues/hooks/useIssues';
@@ -155,28 +156,9 @@ const CustomerDetailPage = () => {
     setIsDeleteDialogOpen(true);
   };
 
-  const confirmDelete = async () => {
+  const confirmDelete = () => {
     if (!customerId) return;
-    
-    try {
-      await deleteCustomer.mutateAsync(customerId);
-      setIsDeleteDialogOpen(false);
-      
-      toaster.create({
-        title: 'Customer deleted',
-        description: 'Customer has been deleted successfully.',
-        type: 'success',
-      });
-      
-      // Navigate to customers list
-      navigate('/customers');
-    } catch (error: any) {
-      toaster.create({
-        title: 'Failed to delete customer',
-        description: error.message || 'Please try again.',
-        type: 'error',
-      });
-    }
+    deleteCustomer.mutate(customerId, { onSuccess: () => navigate('/customers') });
   };
 
   const handleSendEmail = () => {
@@ -219,7 +201,7 @@ const CustomerDetailPage = () => {
       console.error('Error sending email:', error);
       toaster.create({
         title: 'Failed to send email',
-        description: error.message || error.response?.data?.detail || 'Please try again',
+        description: getErrorMessage(error, 'Please try again'),
         type: 'error',
         duration: 3000,
       });
@@ -231,7 +213,7 @@ const CustomerDetailPage = () => {
   const handleCreateDeal = () => {
     if (!customer) return;
     // Navigate to deals page - user can create a deal there and select this customer
-    navigate('/deals');
+    navigate('/sales');
   };
 
   if (isLoading) {

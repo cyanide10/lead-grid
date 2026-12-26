@@ -17,6 +17,7 @@ import CustomSelect from '@/components/ui/CustomSelect';
 import { Card, StandardButton } from '@/components/common';
 import { Field } from '@/components/ui/field';
 import { toaster } from '@/components/ui/toaster';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { activityService } from '../services/activity.service';
 import type { Activity, ActivityType, ActivityStatus } from '@/types/activity.types';
 
@@ -138,7 +139,7 @@ const EditActivityPage = () => {
     } catch (err: any) {
       toaster.create({
         title: 'Failed to update activity',
-        description: err.response?.data?.detail || 'Please try again',
+        description: getErrorMessage(err, 'Please try again'),
         type: 'error',
       });
     } finally {

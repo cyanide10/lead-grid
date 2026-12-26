@@ -30,17 +30,11 @@ fun ProfileSwitcher(
     val validProfiles = profiles.filter { profile ->
         if (profile.profileType == "employee") {
             // Employee profiles: Only show if they have an organization (assigned by vendor)
-            profile.organization != null || profile.organizationId != null
+            profile.organization != null
         } else {
             // Vendor and customer profiles: Always show
             true
         }
-    }
-
-    // Log profile information for debugging
-    android.util.Log.d("ProfileSwitcher", "Total profiles: ${profiles.size}, Valid profiles: ${validProfiles.size}")
-    validProfiles.forEach { profile ->
-        android.util.Log.d("ProfileSwitcher", "Profile: ${profile.profileType} - ${profile.organizationName ?: "No Org"} (ID: ${profile.id}, Primary: ${profile.isPrimary})")
     }
 
     // Don't show switcher if no profiles
@@ -51,7 +45,7 @@ fun ProfileSwitcher(
     val vendorProfiles = validProfiles.filter { it.profileType == "vendor" }
     val customerProfiles = validProfiles.filter { it.profileType == "customer" }
     val employeeProfiles = validProfiles.filter {
-        it.profileType == "employee" && (it.organization != null || it.organizationId != null)
+        it.profileType == "employee" && it.organization != null
     }
 
     // Show switcher even with single profile (but make it non-interactive to show current profile)

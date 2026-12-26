@@ -1,12 +1,12 @@
 from rest_framework import serializers
-from crmApp.models import Call, Customer, User
+from crmApp.models import Call, Customer
 
 
 class CallSerializer(serializers.ModelSerializer):
     """Serializer for Call model."""
     
     customer_name = serializers.CharField(source='customer.name', read_only=True)
-    initiated_by_name = serializers.SerializerMethodField()
+    initiated_by_name = serializers.CharField(source='initiated_by.full_name', read_only=True, allow_null=True)
     duration_formatted = serializers.CharField(read_only=True)
     
     class Meta:
@@ -46,14 +46,6 @@ class CallSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
-    
-    def get_initiated_by_name(self, obj):
-        """Get the name of the user who initiated the call."""
-        if obj.initiated_by:
-            if obj.initiated_by.first_name or obj.initiated_by.last_name:
-                return f"{obj.initiated_by.first_name} {obj.initiated_by.last_name}".strip()
-            return obj.initiated_by.username
-        return None
 
 
 class InitiateCallSerializer(serializers.Serializer):
@@ -65,8 +57,8 @@ class InitiateCallSerializer(serializers.Serializer):
         """Validate that the customer exists and has a phone number."""
         try:
             customer = Customer.objects.get(id=value)
-        except Customer.DoesNotExist:
-            raise serializers.ValidationError("Customer not found.")
+        except Customer.DoesNotExist as e:
+            raise serializers.ValidationError("Customer not found.") from e
         
         if not customer.phone:
             raise serializers.ValidationError("Customer does not have a phone number.")

@@ -1,4 +1,4 @@
-package too.good.crm.data.models
+package too.good.crm.data.model
 
 import com.google.gson.annotations.SerializedName
 
@@ -278,19 +278,16 @@ data class GetActiveCallResponse(
  */
 data class SendHeartbeatResponse(
     @SerializedName("status")
-    val status: String,
-    
-    @SerializedName("user_presence")
-    val userPresence: UserPresence
+    val status: String
 )
 
 /**
- * Response for getting online users
+ * Response for changing the own presence status
  */
-data class GetOnlineUsersResponse(
-    @SerializedName("users")
-    val users: List<OnlineUser>,
+data class UpdatePresenceResponse(
+    @SerializedName("message")
+    val message: String,
     
-    @SerializedName("count")
-    val count: Int
+    @SerializedName("presence")
+    val presence: UserPresence
 )

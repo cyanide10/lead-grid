@@ -87,8 +87,8 @@ const InfoCardsGrid = () => {
               }}
               size="sm"
               width="fit-content"
-              leftIcon={card.isExternal ? <FiExternalLink /> : undefined}
             >
+              {card.isExternal && <FiExternalLink />}
               {card.actionLabel}
             </Button>
           </VStack>

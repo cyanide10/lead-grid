@@ -44,7 +44,7 @@ const WelcomeBanner = () => {
   const greeting = currentHour < 12 ? 'Good Morning' : currentHour < 18 ? 'Good Afternoon' : 'Good Evening';
 
   const handleNewDeal = () => {
-    navigate('/deals', { state: { openNewDeal: true } });
+    navigate('/sales', { state: { openNewDeal: true } });
   };
 
   return (

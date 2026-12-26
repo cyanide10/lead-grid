@@ -7,15 +7,22 @@ import { API_CONFIG, buildUrl } from '@/config/api.config';
 import type { Deal, PaginatedResponse } from '@/types';
 
 export interface DealStats {
-  total: number;
-  open: number;
-  won: number;
-  lost: number;
+  total_deals: number;
   total_value: number;
   won_value: number;
-  average_deal_size: number;
-  win_rate: number;
-  average_days_to_close: number;
+  open_value: number;
+  expected_revenue: number;
+  won: number;
+  lost: number;
+  open: number;
+  by_stage: Array<{ stage_name: string; count: number; total_value: number }>;
+  by_priority: Record<string, number>;
+}
+
+/** What the actions on a deal answer with. */
+interface DealActionResponse {
+  message: string;
+  deal: Deal;
 }
 
 export interface Pipeline {
@@ -35,12 +42,15 @@ export interface PipelineStage {
   pipeline: number;
   probability: number;
   order: number;
+  is_closed_won?: boolean;
+  is_closed_lost?: boolean;
   created_at: string;
   updated_at: string;
   deals_count?: number;
 }
 
 export interface DealFilters {
+  organization?: number;
   status?: string;
   stage?: number;
   pipeline?: number;
@@ -73,7 +83,7 @@ export interface DealCreateData {
 }
 
 export interface MoveStageData {
-  stage: number;
+  stage_id: number;
   notes?: string;
 }
 
@@ -83,7 +93,7 @@ export interface MarkWonData {
 }
 
 export interface MarkLostData {
-  lost_reason: string;
+  lost_reason?: string;
   notes?: string;
 }
 
@@ -130,7 +140,7 @@ class DealService {
   /**
    * Get deal statistics
    */
-  async getStats(filters?: Pick<DealFilters, 'pipeline' | 'assigned_to'>): Promise<DealStats> {
+  async getStats(filters?: Pick<DealFilters, 'pipeline' | 'assigned_to' | 'organization'>): Promise<DealStats> {
     const url = buildUrl(API_CONFIG.ENDPOINTS.DEALS.STATS, filters);
     return api.get<DealStats>(url);
   }
@@ -138,33 +148,33 @@ class DealService {
   /**
    * Move deal to different stage
    */
-  async moveStage(id: number, data: MoveStageData): Promise<Deal> {
+  async moveStage(id: number, data: MoveStageData): Promise<DealActionResponse> {
     const url = API_CONFIG.ENDPOINTS.DEALS.MOVE_STAGE(id);
-    return api.post<Deal>(url, data);
+    return api.post(url, data);
   }
 
   /**
    * Mark deal as won
    */
-  async markWon(id: number, data?: MarkWonData): Promise<Deal> {
+  async markWon(id: number, data?: MarkWonData): Promise<DealActionResponse> {
     const url = API_CONFIG.ENDPOINTS.DEALS.MARK_WON(id);
-    return api.post<Deal>(url, data || {});
+    return api.post(url, data || {});
   }
 
   /**
    * Mark deal as lost
    */
-  async markLost(id: number, data: MarkLostData): Promise<Deal> {
+  async markLost(id: number, data: MarkLostData): Promise<DealActionResponse> {
     const url = API_CONFIG.ENDPOINTS.DEALS.MARK_LOST(id);
-    return api.post<Deal>(url, data);
+    return api.post(url, data);
   }
 
   /**
    * Reopen a closed deal
    */
-  async reopen(id: number): Promise<Deal> {
+  async reopen(id: number): Promise<DealActionResponse> {
     const url = API_CONFIG.ENDPOINTS.DEALS.REOPEN(id);
-    return api.post<Deal>(url);
+    return api.post(url);
   }
 
   /**
@@ -179,8 +189,9 @@ class DealService {
   /**
    * Get all pipelines
    */
-  async getPipelines(): Promise<Pipeline[]> {
-    const response = await api.get<PaginatedResponse<Pipeline> | Pipeline[]>(API_CONFIG.ENDPOINTS.PIPELINES.LIST + '?page_size=100');
+  async getPipelines(filters?: { organization?: number }): Promise<Pipeline[]> {
+    const url = buildUrl(API_CONFIG.ENDPOINTS.PIPELINES.LIST, { ...filters, page_size: 100 });
+    const response = await api.get<PaginatedResponse<Pipeline> | Pipeline[]>(url);
     // Handle both paginated and non-paginated responses
     return Array.isArray(response) ? response : response.results;
   }

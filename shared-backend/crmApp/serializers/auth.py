@@ -2,21 +2,27 @@
 Authentication and User related serializers
 """
 
-from rest_framework import serializers
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import serializers
+
 from crmApp.models import (
-    User,
-    UserProfile,
-    RefreshToken,
-    PasswordResetToken,
     EmailVerificationToken,
+    Employee,
+    PasswordResetToken,
+    RefreshToken,
+    User,
+    UserOrganization,
+    UserProfile,
+    UserRole,
 )
 
 
 class UserSerializer(serializers.ModelSerializer):
     """Full user serializer with all fields and profiles"""
-    full_name = serializers.SerializerMethodField()
+    full_name = serializers.CharField(read_only=True)
     profiles = serializers.SerializerMethodField()
     organizations = serializers.SerializerMethodField()
     
@@ -32,96 +38,35 @@ class UserSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'last_login_at']
     
-    def get_full_name(self, obj):
-        return obj.full_name
+    def get_profiles(self, user):
+        """
+        Get the active profiles. Every user has one as an employee from the start, but it
+        only counts while they have a job: an active employee record and membership.
+        """
+        profiles = user.user_profiles.filter(status='active').select_related('user', 'organization')
+        return UserProfileSerializer([
+            profile for profile in profiles
+            if profile.profile_type != 'employee' or self._has_job(user, profile.organization)
+        ], many=True).data
     
-    def get_profiles(self, obj):
-        """Get all active user profiles with valid organization links"""
-        try:
-            from crmApp.models import UserOrganization
-            from django.db.models import Q
-            # Prefetch organization and user organizations for efficient lookups
-            # Only return active profiles that have valid organization links
-            # For employee profiles, also ensure they have an active Employee record
-            profiles = obj.user_profiles.filter(
-                status='active'
-            ).select_related('organization').prefetch_related(
-                'user__user_organizations__organization'
-            )
-            
-            # Filter profiles based on type:
-            # - Vendor profiles: Always show (new users can sign up as vendors)
-            # - Customer profiles: Always show (new users can sign up as customers)
-            # - Employee profiles: Only show if assigned by vendor (has organization + active employee record)
-            from crmApp.models import Employee
-            valid_profiles = []
-            for profile in profiles:
-                if profile.profile_type == 'employee':
-                    # Employee profiles: Only show if user has been assigned by a vendor
-                    # This means they must have:
-                    # 1. An organization (assigned by vendor)
-                    # 2. An active Employee record
-                    # 3. An active UserOrganization link
-                    if not profile.organization:
-                        continue  # Skip employee profiles without organization
-                    
-                    # Check if user has an active Employee record for this organization
-                    has_active_employee = Employee.objects.filter(
-                        user=obj,
-                        organization=profile.organization,
-                        status='active'
-                    ).exists()
-                    
-                    # Also check if user has an active UserOrganization link
-                    has_active_org_link = UserOrganization.objects.filter(
-                        user=obj,
-                        organization=profile.organization,
-                        is_active=True
-                    ).exists()
-                    
-                    # Only include if both conditions are met
-                    if has_active_employee and has_active_org_link:
-                        valid_profiles.append(profile)
-                elif profile.profile_type == 'vendor':
-                    # Vendor profiles: Always show (even without organization for new signups)
-                    valid_profiles.append(profile)
-                elif profile.profile_type == 'customer':
-                    # Customer profiles: Always show
-                    valid_profiles.append(profile)
-                else:
-                    # For any other profile types, include if they have an organization
-                    if profile.organization:
-                        valid_profiles.append(profile)
-            
-            return UserProfileSerializer(valid_profiles, many=True).data
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in UserSerializer.get_profiles: {str(e)}", exc_info=True)
-            return []
+    @staticmethod
+    def _has_job(user, organization):
+        return (
+            organization is not None
+            and Employee.objects.filter(user=user, organization=organization, status='active').exists()
+            and UserOrganization.objects.filter(user=user, organization=organization, is_active=True).exists()
+        )
     
-    def get_organizations(self, obj):
+    def get_organizations(self, user):
         """Get all organizations user belongs to with ownership status"""
-        try:
-            from crmApp.models import UserOrganization
-            
-            user_orgs = UserOrganization.objects.filter(
-                user=obj,
-                is_active=True
-            ).select_related('organization')
-            
-            return [{
-                'id': uo.organization.id,
-                'name': uo.organization.name,
-                'slug': uo.organization.slug,
-                'is_owner': uo.is_owner,
-                'joined_at': uo.joined_at,
-            } for uo in user_orgs if uo.organization]
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Error in UserSerializer.get_organizations: {str(e)}", exc_info=True)
-            return []
+        memberships = UserOrganization.objects.filter(user=user, is_active=True).select_related('organization')
+        return [{
+            'id': membership.organization.id,
+            'name': membership.organization.name,
+            'slug': membership.organization.slug,
+            'is_owner': membership.is_owner,
+            'joined_at': membership.joined_at,
+        } for membership in memberships]
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -144,170 +89,61 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
     
-    def get_organization(self, obj):
+    def get_organization(self, profile):
         """Return organization as nested object for mobile app compatibility"""
-        if obj.organization:
-            return {
-                'id': obj.organization.id,
-                'name': obj.organization.name,
-                'slug': obj.organization.slug,
-                'description': obj.organization.description,
-                'website': obj.organization.website,
-                'phone': obj.organization.phone,
-                'email': obj.organization.email,
-                'address': obj.organization.address,
-                'city': obj.organization.city,
-                'state': obj.organization.state,
-                'country': obj.organization.country,
-                'postal_code': obj.organization.postal_code,
-                'is_active': obj.organization.is_active,
-            }
-        return None
+        fields = (
+            'id', 'name', 'slug', 'description', 'website', 'phone', 'email',
+            'address', 'city', 'state', 'country', 'postal_code', 'is_active',
+        )
+        organization = profile.organization
+        return {field: getattr(organization, field) for field in fields} if organization else None
     
-    def get_organization_name(self, obj):
-        """Get organization name for the profile"""
-        from crmApp.models import UserOrganization
+    def get_organization_name(self, profile):
+        if profile.profile_type == 'customer':
+            return "Independent Customer"  # They don't belong to an organization
         
-        # Customer profiles always show "Independent Customer" (they don't belong to a specific org)
-        if obj.profile_type == 'customer':
-            return "Independent Customer"
-        
-        # For vendor profiles: Show the organization they OWN
-        if obj.profile_type == 'vendor':
-            # First check UserOrganization where user is owner (source of truth for ownership)
-            user_org = UserOrganization.objects.filter(
-                user=obj.user,
-                is_owner=True,
-                is_active=True
-            ).select_related('organization').first()
-            
-            if user_org and user_org.organization:
-                return user_org.organization.name
-            
-            # Fallback to profile.organization if set
-            if obj.organization:
-                return obj.organization.name
-        
-        # For employee profiles: Show the organization they WORK FOR
-        if obj.profile_type == 'employee':
-            from crmApp.models import Employee
-            # Employee record is the source of truth for which organization they work for
-            try:
-                employee = Employee.objects.filter(
-                    user=obj.user,
-                    status='active'
-                ).select_related('organization').first()
-                
-                if employee and employee.organization:
-                    return employee.organization.name
-            except Employee.DoesNotExist:
-                pass
-            
-            # Fallback to profile.organization if set
-            if obj.organization:
-                return obj.organization.name
-        
-        # For other profile types without organization, return None
-        return None
+        organization = self._find_organization(profile) or profile.organization
+        return organization.name if organization else None
     
-    def get_roles(self, obj):
+    def get_roles(self, profile):
         """Get user's roles for this organization"""
-        from crmApp.models import UserRole, Employee, UserOrganization
-        
-        # Get the organization for this profile
-        organization = obj.organization
-        
-        # For vendor profiles, get organization from UserOrganization if not set on profile
-        if obj.profile_type == 'vendor' and not organization:
-            user_org = UserOrganization.objects.filter(
-                user=obj.user,
-                is_owner=True,
-                is_active=True
-            ).select_related('organization').first()
-            
-            if user_org:
-                organization = user_org.organization
-        
-        # For employee profiles, get organization from Employee record if not set on profile
-        if obj.profile_type == 'employee' and not organization:
-            try:
-                employee = Employee.objects.filter(
-                    user=obj.user,
-                    status='active'
-                ).select_related('organization').first()
-                
-                if employee:
-                    organization = employee.organization
-            except Employee.DoesNotExist:
-                pass
-        
+        organization = profile.organization or self._find_organization(profile)
         if not organization:
             return []
         
         roles = []
+        if profile.profile_type == 'employee':
+            employee = Employee.objects.filter(
+                user=profile.user, organization=organization, status='active', role__isnull=False
+            ).select_related('role').first()
+            if employee:
+                roles.append((employee.role, True))
         
-        # Get Employee primary role
-        if obj.profile_type == 'employee':
-            try:
-                employee = Employee.objects.get(
-                    user=obj.user,
-                    organization=organization,
-                    status='active'
-                )
-                if employee.role:
-                    roles.append({
-                        'id': employee.role.id,
-                        'name': employee.role.name,
-                        'slug': employee.role.slug,
-                        'is_primary': True
-                    })
-            except Employee.DoesNotExist:
-                pass
-        
-        # Get additional UserRole assignments
-        user_roles = UserRole.objects.filter(
-            user=obj.user,
-            organization=organization,
-            is_active=True
-        ).select_related('role')
-        
-        for ur in user_roles:
-            roles.append({
-                'id': ur.role.id,
-                'name': ur.role.name,
-                'slug': ur.role.slug,
-                'is_primary': False
-            })
-        
-        return roles
+        user_roles = UserRole.objects.filter(user=profile.user, organization=organization, is_active=True)
+        roles += [(user_role.role, False) for user_role in user_roles.select_related('role')]
+        return [
+            {'id': role.id, 'name': role.name, 'slug': role.slug, 'is_primary': is_primary}
+            for role, is_primary in roles
+        ]
     
-    def get_is_owner(self, obj):
+    def get_is_owner(self, profile):
         """Check if user is owner of this organization"""
-        from crmApp.models import UserOrganization
-        
-        # Get the organization for this profile
-        organization = obj.organization
-        
-        # For vendor profiles, get organization from UserOrganization if not set on profile
-        if obj.profile_type == 'vendor' and not organization:
-            user_org = UserOrganization.objects.filter(
-                user=obj.user,
-                is_owner=True,
-                is_active=True
-            ).select_related('organization').first()
-            
-            if user_org:
-                organization = user_org.organization
-        
-        if not organization:
-            return False
-        
-        return UserOrganization.objects.filter(
-            user=obj.user,
-            organization=organization,
-            is_owner=True,
-            is_active=True
+        organization = profile.organization or self._find_organization(profile)
+        return organization is not None and UserOrganization.objects.filter(
+            user=profile.user, organization=organization, is_owner=True, is_active=True
         ).exists()
+    
+    @staticmethod
+    def _find_organization(profile):
+        """Get the organization that a vendor owns or an employee works for, by the records of that."""
+        if profile.profile_type == 'vendor':
+            records = UserOrganization.objects.filter(user=profile.user, is_owner=True, is_active=True)
+        elif profile.profile_type == 'employee':
+            records = Employee.objects.filter(user=profile.user, status='active')
+        else:
+            return None
+        record = records.select_related('organization').first()
+        return record.organization if record else None
 
 
 class UserProfileCreateSerializer(serializers.ModelSerializer):
@@ -349,6 +185,13 @@ class UserProfileCreateSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class UserProfileUpdateSerializer(UserProfileSerializer):
+    """Serializer for updating user profiles. Whose profile it is and its type can't change."""
+    
+    class Meta(UserProfileSerializer.Meta):
+        read_only_fields = [field for field in UserProfileSerializer.Meta.fields if field != 'status']
+
+
 class UserCreateSerializer(serializers.ModelSerializer):
     """Serializer for user registration"""
     password = serializers.CharField(
@@ -380,45 +223,17 @@ class UserCreateSerializer(serializers.ModelSerializer):
         - employee profile: Available when user joins organization via invitation
         - customer profile: Available for browsing vendors and placing orders
         """
-        from django.db import transaction
-        from django.utils import timezone
-        
         validated_data.pop('password_confirm')
-        
         with transaction.atomic():
-            # Create user
             user = User.objects.create_user(**validated_data)
-            
-            # Create vendor profile (primary by default)
-            UserProfile.objects.create(
-                user=user,
-                organization=None,
-                profile_type='vendor',
-                is_primary=True,  # Vendor is primary by default
-                status='active',
-                activated_at=timezone.now()
-            )
-            
-            # Create employee profile
-            UserProfile.objects.create(
-                user=user,
-                organization=None,
-                profile_type='employee',
-                is_primary=False,
-                status='active',
-                activated_at=timezone.now()
-            )
-            
-            # Create customer profile
-            UserProfile.objects.create(
-                user=user,
-                organization=None,
-                profile_type='customer',
-                is_primary=False,
-                status='active',
-                activated_at=timezone.now()
-            )
-        
+            for profile_type in ('vendor', 'employee', 'customer'):
+                UserProfile.objects.create(
+                    user=user,
+                    profile_type=profile_type,
+                    is_primary=profile_type == 'vendor',
+                    status='active',
+                    activated_at=timezone.now()
+                )
         return user
 
 
@@ -443,7 +258,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    """Serializer for user login"""
+    """Serializer for user login. The username may also be the email address"""
     username = serializers.CharField(required=True)
     password = serializers.CharField(
         required=True,
@@ -452,45 +267,19 @@ class LoginSerializer(serializers.Serializer):
     )
     
     def validate(self, attrs):
-        username_or_email = attrs.get('username')
-        password = attrs.get('password')
+        email = attrs['username']
+        if '@' not in email:
+            email = User.objects.filter(username=email).values_list('email', flat=True).first()
         
-        if username_or_email and password:
-            user = None
-            
-            # Since USERNAME_FIELD is 'email', authenticate expects email
-            # Try to find user by email or username
-            if '@' in username_or_email:
-                # Input looks like email, authenticate directly
-                user = authenticate(
-                    request=self.context.get('request'),
-                    email=username_or_email,
-                    password=password
-                )
-            else:
-                # Input is username, get email and authenticate
-                try:
-                    user_obj = User.objects.get(username=username_or_email)
-                    user = authenticate(
-                        request=self.context.get('request'),
-                        email=user_obj.email,
-                        password=password
-                    )
-                except User.DoesNotExist:
-                    pass
-            
-            if not user:
-                raise serializers.ValidationError({
-                    'non_field_errors': ['Unable to log in with provided credentials.']
-                })
-            
-            if not user.is_active:
-                raise serializers.ValidationError({
-                    'non_field_errors': ['User account is disabled.']
-                })
-        else:
+        # None too if the account is disabled
+        user = email and authenticate(
+            request=self.context.get('request'),
+            email=email,
+            password=attrs['password']
+        )
+        if not user:
             raise serializers.ValidationError({
-                'non_field_errors': ['Must include "username" and "password".']
+                'non_field_errors': ['Unable to log in with provided credentials.']
             })
         
         attrs['user'] = user

@@ -24,7 +24,7 @@ from crmApp.models import (
     Employee, Vendor, Customer, Lead,
     Pipeline, PipelineStage, Deal,
     Order, OrderItem, Payment,
-    Issue, Activity, NotificationPreferences
+    Issue, Activity
 )
 
 User = get_user_model()

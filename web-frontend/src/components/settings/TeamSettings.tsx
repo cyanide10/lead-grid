@@ -134,7 +134,7 @@ const TeamSettings = () => {
       await employeeService.deleteEmployee(employeeToDelete.id);
       toaster.create({
         title: 'Employee Removed',
-        description: `${employeeToDelete.first_name} ${employeeToDelete.last_name} removed from team`,
+        description: `${employeeToDelete.full_name} removed from team`,
         type: 'success',
         duration: 3000,
       });
@@ -380,7 +380,7 @@ const TeamSettings = () => {
                       _hover={{ bg: 'gray.50' }}
                     >
                       <Text fontSize="sm" fontWeight="medium" color="gray.900">
-                        {member.first_name} {member.last_name}
+                        {member.full_name}
                       </Text>
                       <Text fontSize="sm" color="gray.600">
                         {member.email}
@@ -438,7 +438,7 @@ const TeamSettings = () => {
                     <VStack align="stretch" gap={3}>
                       <HStack justify="space-between">
                         <Text fontSize="sm" fontWeight="semibold" color="gray.900">
-                          {member.first_name} {member.last_name}
+                          {member.full_name}
                         </Text>
                         <HStack gap={1}>
                           <Badge
@@ -509,7 +509,7 @@ const TeamSettings = () => {
         title="Remove Team Member"
         message={
           employeeToDelete
-            ? `Are you sure you want to remove ${employeeToDelete.first_name} ${employeeToDelete.last_name} from the team? This action cannot be undone.`
+            ? `Are you sure you want to remove ${employeeToDelete.full_name} from the team? This action cannot be undone.`
             : 'Are you sure you want to remove this team member?'
         }
         confirmText="Remove"

@@ -1,12 +1,7 @@
 package too.good.crm.data.api
 
 import retrofit2.http.*
-import too.good.crm.data.model.PaginatedResponse
-import too.good.crm.data.models.Employee
-import too.good.crm.data.models.EmployeeDetail
-import too.good.crm.data.models.InviteEmployeeRequest
-import too.good.crm.data.models.InviteEmployeeResponse
-import too.good.crm.data.models.UpdateEmployeeRequest
+import too.good.crm.data.model.*
 
 /**
  * Retrofit API interface for Employee endpoints

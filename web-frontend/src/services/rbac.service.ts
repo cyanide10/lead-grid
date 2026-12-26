@@ -339,7 +339,6 @@ class RBACService {
    * Uses backend API endpoint for proper permission calculation
    */
   async getUserPermissions(userId: number, organizationId?: number): Promise<UserPermissions> {
-    console.log('[rbacService] getUserPermissions called:', { userId, organizationId });
     
     if (!organizationId) {
       console.warn('[rbacService] No organizationId provided, returning empty permissions');
@@ -360,12 +359,6 @@ class RBACService {
           },
         }
       );
-      
-      console.log('[rbacService] Received permissions from backend:', {
-        permissionCount: response.permissions.length,
-        roleCount: response.roles.length,
-        permissions: response.permissions.map((p: Permission) => `${p.resource}:${p.action}`),
-      });
       
       return response;
     } catch (error: any) {

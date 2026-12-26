@@ -102,9 +102,6 @@ export const PermissionsTab = () => {
         }
       });
       
-      // Log filtered results for debugging
-      console.log('Filtered permissions:', filteredData);
-      console.log('Allowed resources:', Object.keys(filteredData));
       
       setPermissions(filteredData);
     } catch (error: any) {
@@ -221,7 +218,7 @@ export const PermissionsTab = () => {
                             {permission.action}
                           </Text>
                           {permission.description && (
-                            <Text fontSize="xs" color="gray.600" noOfLines={2}>
+                            <Text fontSize="xs" color="gray.600" lineClamp={2}>
                               {permission.description}
                             </Text>
                           )}

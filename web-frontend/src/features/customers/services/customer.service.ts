@@ -17,6 +17,19 @@ export interface CustomerFilters {
   [key: string]: string | number | boolean | undefined;
 }
 
+export interface CustomerStats {
+  total: number;
+  active: number;
+  inactive: number;
+  by_type: Record<string, number>;
+}
+
+/** What activating and deactivating a customer answers with. */
+interface CustomerActionResponse {
+  message: string;
+  customer: Customer;
+}
+
 class CustomerService {
   /**
    * Get paginated list of customers
@@ -103,8 +116,8 @@ class CustomerService {
   /**
    * Get customer statistics
    */
-  async getStats(): Promise<any> {
-    return api.get(API_CONFIG.ENDPOINTS.CUSTOMERS.STATS);
+  async getStats(filters?: Pick<CustomerFilters, 'organization'>): Promise<CustomerStats> {
+    return api.get<CustomerStats>(API_CONFIG.ENDPOINTS.CUSTOMERS.STATS, { params: filters });
   }
 
   /**
@@ -126,17 +139,17 @@ class CustomerService {
   /**
    * Activate customer
    */
-  async activate(customerId: number): Promise<Customer> {
+  async activate(customerId: number): Promise<CustomerActionResponse> {
     const url = API_CONFIG.ENDPOINTS.CUSTOMERS.ACTIVATE(customerId);
-    return api.post<Customer>(url);
+    return api.post(url);
   }
 
   /**
    * Deactivate customer
    */
-  async deactivate(customerId: number): Promise<Customer> {
+  async deactivate(customerId: number): Promise<CustomerActionResponse> {
     const url = API_CONFIG.ENDPOINTS.CUSTOMERS.DEACTIVATE(customerId);
-    return api.post<Customer>(url);
+    return api.post(url);
   }
 }
 

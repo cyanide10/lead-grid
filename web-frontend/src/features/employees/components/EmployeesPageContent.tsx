@@ -35,10 +35,6 @@ export interface EmployeesPageContentProps {
   onBulkExport?: (employeeIds: string[]) => void;
   onInviteEmployee: () => void;
   onRoleUpdate?: () => void;
-  
-  // Dialog state
-  isInviteDialogOpen: boolean;
-  onCloseInviteDialog: () => void;
 }
 
 export const EmployeesPageContent: React.FC<EmployeesPageContentProps> = ({

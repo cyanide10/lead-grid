@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 def register_customer_tools(mcp):
     """Register all customer-related tools"""
     
+    def visible_customers():
+        """The organization's customers. Customers only see themselves."""
+        if mcp.get_user_role() == 'customer':
+            return Customer.objects.filter(user_id=mcp.get_user_id())
+        return Customer.objects.filter(organization_id=mcp.get_organization_id())
+    
     @mcp.tool()
     def list_customers(
         status: str = "active",
@@ -42,7 +48,7 @@ def register_customer_tools(mcp):
                 return {"error": "No organization context found"}
             
             # Build queryset
-            queryset = Customer.objects.filter(organization_id=org_id)
+            queryset = visible_customers()
             
             # Apply filters
             if status and status.lower() != 'all':
@@ -95,10 +101,7 @@ def register_customer_tools(mcp):
             mcp.check_permission('customer', 'read')
             org_id = mcp.get_organization_id()
             
-            customer = Customer.objects.select_related('assigned_to', 'organization').get(
-                id=customer_id,
-                organization_id=org_id
-            )
+            customer = visible_customers().select_related('assigned_to', 'organization').get(id=customer_id)
             
             serializer = CustomerSerializer(customer)
             logger.info(f"Retrieved customer {customer_id} for org {org_id}")
@@ -335,7 +338,7 @@ def register_customer_tools(mcp):
             if not org_id:
                 return {"error": "No organization context found"}
             
-            queryset = Customer.objects.filter(organization_id=org_id)
+            queryset = visible_customers()
             
             stats = {
                 'total': queryset.count(),

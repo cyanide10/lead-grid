@@ -2,12 +2,12 @@ package too.good.crm.features.issues.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import too.good.crm.data.model.Issue
 import too.good.crm.data.model.IssueResponse
 import too.good.crm.data.repository.IssueRepository
-import too.good.crm.data.UserRole
 import too.good.crm.data.ActiveMode
 import too.good.crm.data.UserSession
 
@@ -24,7 +24,8 @@ sealed class IssueDetailUiState {
 }
 
 class IssueViewModel : ViewModel() {
-    private val repository: IssueRepository = IssueRepository()
+    private val repository = IssueRepository()
+    private var loading: Job? = null
 
     private val _uiState = MutableStateFlow<IssueUiState>(IssueUiState.Loading)
     val uiState: StateFlow<IssueUiState> = _uiState.asStateFlow()
@@ -65,141 +66,83 @@ class IssueViewModel : ViewModel() {
         vendorId: Int? = null,
         orderId: Int? = null
     ) {
+        change(
+            call = {
+                repository.createIssue(organizationId, title, description, priority, category, vendorId, orderId)
+            },
+            onSuccess = { _createIssueSuccess.value = it }
+        )
+    }
+
+    /**
+     * Make a call that changes something. An error goes to errorMessage.
+     */
+    private fun <T> change(call: suspend () -> Result<T>, onSuccess: (T) -> Unit) {
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
-
-            val result = repository.createIssue(
-                organizationId, title, description, priority, category, vendorId, orderId
-            )
-
-            result.fold(
-                onSuccess = { response ->
-                    _createIssueSuccess.value = response
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to create issue"
-                    _isLoading.value = false
-                }
-            )
+            call().onSuccess(onSuccess).onFailure { _errorMessage.value = it.message }
+            _isLoading.value = false
         }
     }
 
     fun syncToLinear(issueId: Int, onComplete: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
-            val result = repository.syncToLinear(issueId)
-            result.fold(
-                onSuccess = { response ->
+            repository.syncToLinear(issueId)
+                .onSuccess { response ->
                     // Reload issue details to get updated sync status
                     loadIssueDetails(issueId)
                     onComplete(true, response.linearUrl)
-                },
-                onFailure = { error ->
-                    onComplete(false, error.message)
                 }
-            )
+                .onFailure { onComplete(false, it.message) }
         }
     }
 
     fun deleteIssue(issueId: Int, onComplete: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
             val result = repository.deleteIssue(issueId)
-            result.fold(
-                onSuccess = {
-                    onComplete(true, null)
-                },
-                onFailure = { error ->
-                    onComplete(false, error.message)
-                }
-            )
+            onComplete(result.isSuccess, result.exceptionOrNull()?.message)
         }
     }
 
     fun loadIssueDetails(issueId: Int) {
         viewModelScope.launch {
             _detailUiState.value = IssueDetailUiState.Loading
-
-            val result = if (isCustomer()) {
-                repository.getIssueDetails(issueId)
-            } else {
-                repository.getIssue(issueId)
-            }
-
-            result.fold(
-                onSuccess = { issue ->
-                    _detailUiState.value = IssueDetailUiState.Success(issue)
-                },
-                onFailure = { error ->
-                    _detailUiState.value = IssueDetailUiState.Error(
-                        error.message ?: "Failed to load issue"
-                    )
-                }
+            val issue = if (isCustomer()) repository.getIssueDetails(issueId) else repository.getIssue(issueId)
+            _detailUiState.value = issue.fold(
+                onSuccess = { IssueDetailUiState.Success(it) },
+                onFailure = { IssueDetailUiState.Error(it.message ?: "Failed to load issue") }
             )
         }
     }
 
-    fun addComment(issueId: Int, comment: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
+    fun addComment(issueId: Int, comment: String) =
+        change({ repository.addComment(issueId, comment) }) { loadIssueDetails(issueId) }
 
-            val result = repository.addComment(issueId, comment)
-
-            result.fold(
-                onSuccess = { response ->
-                    // Reload issue details
-                    loadIssueDetails(issueId)
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to add comment"
-                    _isLoading.value = false
-                }
+    /**
+     * Load the issues with the current filters
+     */
+    private fun loadIssues(call: suspend () -> Result<List<Issue>>) {
+        // An older request must not replace the result of this one
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            _uiState.value = IssueUiState.Loading
+            _uiState.value = call().fold(
+                onSuccess = { IssueUiState.Success(it) },
+                onFailure = { IssueUiState.Error(it.message ?: "Failed to load issues") }
             )
         }
     }
 
     // Customer functions
-    fun loadCustomerIssues() {
-        viewModelScope.launch {
-            try {
-                _uiState.value = IssueUiState.Loading
-
-                repository.getCustomerIssues(
-                    status = _statusFilter.value,
-                    priority = _priorityFilter.value
-                ).collect { issues ->
-                    android.util.Log.d("IssueViewModel", "Collected ${issues.size} issues in ViewModel")
-                    issues.forEachIndexed { index, issue ->
-                        android.util.Log.d("IssueViewModel", "  Issue $index: ID=${issue.id}, Title=${issue.title}")
-                    }
-                    _uiState.value = IssueUiState.Success(issues)
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("IssueViewModel", "Error loading customer issues", e)
-                _uiState.value = IssueUiState.Error(e.message ?: "Failed to load issues")
-            }
-        }
+    fun loadCustomerIssues() = loadIssues {
+        repository.getOwnIssues(_statusFilter.value, _priorityFilter.value)
     }
 
     // Vendor/Employee functions
-    fun loadAllIssues() {
-        viewModelScope.launch {
-            try {
-                _uiState.value = IssueUiState.Loading
-
-                repository.getAllIssues(
-                    status = _statusFilter.value,
-                    priority = _priorityFilter.value,
-                    isClientIssue = true // Only show client-raised issues
-                ).collect { issues ->
-                    _uiState.value = IssueUiState.Success(issues)
-                }
-            } catch (e: Exception) {
-                _uiState.value = IssueUiState.Error(e.message ?: "Failed to load issues")
-            }
-        }
+    fun loadAllIssues() = loadIssues {
+        // Only show client-raised issues
+        repository.getAllIssues(_statusFilter.value, _priorityFilter.value, isClientIssue = true)
     }
 
     fun setStatusFilter(status: String?) {
@@ -212,86 +155,17 @@ class IssueViewModel : ViewModel() {
         loadAllIssues()
     }
 
-    fun updateIssueStatus(issueId: Int, status: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
+    fun updateIssueStatus(issueId: Int, status: String) =
+        change({ repository.updateIssueStatus(issueId, status) }) { loadIssueDetails(issueId) }
 
-            val result = repository.updateIssueStatus(issueId, status)
+    fun updateIssuePriority(issueId: Int, priority: String) =
+        change({ repository.updateIssuePriority(issueId, priority) }) { loadIssueDetails(issueId) }
 
-            result.fold(
-                onSuccess = { issue ->
-                    // Reload issue details
-                    loadIssueDetails(issueId)
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to update status"
-                    _isLoading.value = false
-                }
-            )
-        }
-    }
+    fun assignIssue(issueId: Int, assignedToId: Int) =
+        change({ repository.assignIssue(issueId, assignedToId) }) { loadIssueDetails(issueId) }
 
-    fun updateIssuePriority(issueId: Int, priority: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
-
-            val result = repository.updateIssuePriority(issueId, priority)
-
-            result.fold(
-                onSuccess = { issue ->
-                    loadIssueDetails(issueId)
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to update priority"
-                    _isLoading.value = false
-                }
-            )
-        }
-    }
-
-    fun assignIssue(issueId: Int, assignedToId: Int) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
-
-            val result = repository.assignIssue(issueId, assignedToId)
-
-            result.fold(
-                onSuccess = { issue ->
-                    loadIssueDetails(issueId)
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to assign issue"
-                    _isLoading.value = false
-                }
-            )
-        }
-    }
-
-    fun resolveIssue(issueId: Int, resolutionNotes: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
-
-            val result = repository.resolveIssue(issueId, resolutionNotes)
-
-            result.fold(
-                onSuccess = { issue ->
-                    loadIssueDetails(issueId)
-                    _isLoading.value = false
-                },
-                onFailure = { error ->
-                    _errorMessage.value = error.message ?: "Failed to resolve issue"
-                    _isLoading.value = false
-                }
-            )
-        }
-    }
+    fun resolveIssue(issueId: Int, resolutionNotes: String) =
+        change({ repository.resolveIssue(issueId, resolutionNotes) }) { loadIssueDetails(issueId) }
 
     fun clearError() {
         _errorMessage.value = null

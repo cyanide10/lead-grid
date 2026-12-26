@@ -24,21 +24,8 @@ python -m venv venv
 
 ### Install dependencies
 
-`pip install -r requirements.txt` currently fails: `django-mcp` needs `mcp~=1.9.2`, but `mcp==1.22.0` is pinned. The app runs without `django-mcp`, so skip it for now:
-
 ```powershell
-Get-Content requirements.txt | Where-Object { $_ -notmatch '^django-mcp' } | Set-Content "$env:TEMP\crm-requirements.txt"
-```
-
-```powershell
-pip install -r "$env:TEMP\crm-requirements.txt"
-```
-
-On macOS or Linux (the file is UTF-16, and `pywin32` is Windows-only):
-
-```bash
-iconv -f UTF-16 -t UTF-8 requirements.txt | tr -d '\r' | grep -vE '^(django-mcp|pywin32)' > /tmp/crm-requirements.txt
-pip install -r /tmp/crm-requirements.txt
+pip install -r requirements.txt
 ```
 
 ### Create the database
@@ -84,6 +71,12 @@ python start_server.py
 
 This runs Daphne on port 8000 with WebSocket support. `python manage.py runserver` works too. Open <http://localhost:8000/api/>; a `401` response means the server is up.
 
+### Run the tests (optional)
+
+```powershell
+python manage.py test tests
+```
+
 ## 2. Web app
 
 Run these from `web-frontend/`.
@@ -98,7 +91,7 @@ npm run dev
 
 Open <http://localhost:5173>. In development, requests to `/api` are proxied to `http://localhost:8000`, so no `.env` file is needed.
 
-`npm run build` currently fails on a syntax error; see [Known issues](../known-issues.md). `npx vite build` skips type checking and does work.
+To use another backend, copy `.env.example` to `.env` and adapt it.
 
 ### Starting from an empty database
 
@@ -133,4 +126,4 @@ ipconfig
 | Lists are empty after seeding | `ensure_all_profiles --fix-orgs` was skipped |
 | "Organization is required" when creating records | The active profile has no organization; create one in Settings |
 | Android can't connect | Wrong `BACKEND_URL`, or the app wasn't rebuilt |
-| Analytics requests return `500` | Known bug; see [Known issues](../known-issues.md) |
+| `no such table` or a missing column after updating the code | Run `makemigrations crmApp` and `migrate` again |

@@ -79,7 +79,7 @@ const CreateIssueModal = ({ isOpen, onClose, onSubmit, isLoading }: CreateIssueM
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
-                  <option value="critical">Critical</option>
+                  <option value="urgent">Urgent</option>
                 </select>
               </Box>
             </Field>

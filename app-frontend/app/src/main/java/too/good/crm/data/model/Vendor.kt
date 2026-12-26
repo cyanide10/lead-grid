@@ -1,6 +1,8 @@
 package too.good.crm.data.model
 
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import too.good.crm.data.api.IdAdapter
 
 /**
  * Vendor Model
@@ -62,21 +64,20 @@ data class Vendor(
     val country: String?,
     
     // Relationships
-    val organization: Int,
+    val organization: Int?,
     
     @SerializedName("organization_name")
     val organizationName: String?,
     
-    val user: Int?,
+    @JsonAdapter(IdAdapter::class) val user: Int?,
     
     @SerializedName("user_id")
     val userId: Int?,
     
     @SerializedName("user_profile")
-    val userProfile: VendorUserProfile?,
+    val userProfile: UserProfile?,
     
-    @SerializedName("assigned_employee")
-    val assignedEmployee: Int?,
+    @SerializedName("assigned_employee") @JsonAdapter(IdAdapter::class) val assignedEmployee: Int?,
     
     @SerializedName("assigned_employee_name")
     val assignedEmployeeName: String?,
@@ -84,11 +85,9 @@ data class Vendor(
     // Metadata
     val notes: String?,
     
-    @SerializedName("created_at")
-    val createdAt: String,
+    @SerializedName("created_at") val createdAt: String?,
     
-    @SerializedName("updated_at")
-    val updatedAt: String,
+    @SerializedName("updated_at") val updatedAt: String?,
     
     // Computed Fields
     @SerializedName("total_orders")
@@ -99,23 +98,6 @@ data class Vendor(
     
     @SerializedName("last_order")
     val lastOrder: String?
-)
-
-/**
- * User Profile embedded in Vendor response
- */
-data class VendorUserProfile(
-    val id: Int,
-    val email: String,
-    
-    @SerializedName("first_name")
-    val firstName: String?,
-    
-    @SerializedName("last_name")
-    val lastName: String?,
-    
-    @SerializedName("full_name")
-    val fullName: String?
 )
 
 /**
@@ -164,6 +146,9 @@ data class VendorListResponse(
  * Create Vendor Request
  */
 data class CreateVendorRequest(
+    // The server needs it to create a vendor
+    val organization: Int? = null,
+    
     val name: String,
     
     @SerializedName("company_name")
@@ -272,21 +257,15 @@ data class UpdateVendorRequest(
  * Vendor Statistics
  */
 data class VendorStats(
-    @SerializedName("total_vendors")
+    @SerializedName("total")
     val totalVendors: Int,
     
-    @SerializedName("active_vendors")
+    @SerializedName("active")
     val activeVendors: Int,
     
-    @SerializedName("inactive_vendors")
+    @SerializedName("inactive")
     val inactiveVendors: Int,
     
-    @SerializedName("pending_vendors")
-    val pendingVendors: Int,
-    
-    @SerializedName("total_orders")
-    val totalOrders: Int,
-    
-    @SerializedName("total_spent")
-    val totalSpent: Double
+    @SerializedName("by_type")
+    val byType: Map<String, Int>
 )

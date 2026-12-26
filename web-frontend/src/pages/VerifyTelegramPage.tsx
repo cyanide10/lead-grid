@@ -17,7 +17,8 @@ import {
 } from '@chakra-ui/react';
 import { FiCheck, FiX, FiPhone } from 'react-icons/fi';
 import { toaster } from '@/components/ui/toaster';
-import api from '@/lib/apiClient';
+import { getErrorMessage } from '@/utils/errorHandling';
+import { telegramService } from '@/features/messages/services/telegram.service';
 
 const VerifyTelegramPage = () => {
   const navigate = useNavigate();
@@ -68,33 +69,25 @@ const VerifyTelegramPage = () => {
     setIsVerifying(true);
 
     try {
-      const response = await api.post('/telegram/verify-phone-code/', {
-        phone_number: phoneNumber,
-        verification_code: verificationCode,
-        telegram_chat_id: parseInt(telegramChatId),
+      await telegramService.verifyPhoneCode(phoneNumber, verificationCode, parseInt(telegramChatId));
+
+      setIsVerified(true);
+
+      toaster.create({
+        title: 'Success!',
+        description: 'Your Telegram account has been linked to your CRM profile.',
+        type: 'success',
+        duration: 5000,
       });
 
-      if (response.data.success) {
-        setIsVerified(true);
-        
-        toaster.create({
-          title: 'Success!',
-          description: 'Your Telegram account has been linked to your CRM profile.',
-          type: 'success',
-          duration: 5000,
-        });
-
-        // Redirect to Telegram after a delay
-        setTimeout(() => {
-          window.location.href = 'https://t.me/LeadGrid_bot';
-        }, 3000);
-      } else {
-        throw new Error(response.data.error || 'Verification failed');
-      }
-    } catch (error: any) {
+      // Redirect to Telegram after a delay
+      setTimeout(() => {
+        window.location.href = 'https://t.me/LeadGrid_bot';
+      }, 3000);
+    } catch (error) {
       console.error('Error verifying code:', error);
       
-      const errorMessage = error.response?.data?.error || error.message || 'Verification failed';
+      const errorMessage = getErrorMessage(error, 'Verification failed');
       
       // Extract remaining attempts from error message if available
       const attemptsMatch = errorMessage.match(/(\d+) attempt\(s\) remaining/);
@@ -119,16 +112,11 @@ const VerifyTelegramPage = () => {
     }
 
     try {
-      const response = await api.get('/telegram/check-verification-code/', {
-        params: {
-          phone: phoneNumber,
-          code: verificationCode,
-        },
-      });
+      const response = await telegramService.getVerificationStatus(phoneNumber, verificationCode);
 
-      setRemainingAttempts(response.data.remaining_attempts);
+      setRemainingAttempts(response.remaining_attempts);
 
-      if (response.data.is_expired) {
+      if (response.is_expired) {
         toaster.create({
           title: 'Code Expired',
           description: 'This verification code has expired. Please request a new one.',

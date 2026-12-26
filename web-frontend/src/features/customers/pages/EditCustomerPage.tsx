@@ -16,25 +16,24 @@ import { FiSave, FiX, FiArrowLeft } from 'react-icons/fi';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import CustomSelect from '@/components/ui/CustomSelect';
 import { Card } from '@/components/common';
-import { toaster } from '@/components/ui/toaster';
-import { useCustomers } from '../hooks/useCustomers';
+import { useCustomer } from '../hooks/useCustomers';
+import { useUpdateCustomer } from '../hooks/useCustomerMutations';
 import type { CustomerStatus } from '@/types';
 
 const statusOptions = [
   { value: 'active', label: 'Active' },
   { value: 'inactive', label: 'Inactive' },
-  { value: 'pending', label: 'Pending' },
+  { value: 'prospect', label: 'Prospect' },
+  { value: 'vip', label: 'VIP' },
 ];
 
 export const EditCustomerPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   
-  const { customers, isLoading: loadingCustomer, error, updateCustomer } = useCustomers();
-  const [isSaving, setIsSaving] = useState(false);
-
-  // Find customer from list
-  const customer = customers?.find((c) => c.id.toString() === id);
+  const { data: customer, isLoading: loadingCustomer, error } = useCustomer(Number(id));
+  const updateCustomer = useUpdateCustomer();
+  const isSaving = updateCustomer.isPending;
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -42,7 +41,7 @@ export const EditCustomerPage = () => {
     last_name: '',
     email: '',
     phone: '',
-    company: '',
+    company_name: '',
     job_title: '',
     website: '',
     status: 'active' as CustomerStatus,
@@ -63,7 +62,7 @@ export const EditCustomerPage = () => {
         last_name: customer.last_name || '',
         email: customer.email || '',
         phone: customer.phone || '',
-        company: customer.company || '',
+        company_name: customer.company_name || '',
         job_title: customer.job_title || '',
         website: customer.website || '',
         status: customer.status || 'active',
@@ -87,27 +86,9 @@ export const EditCustomerPage = () => {
     }
   }, [formData.first_name, formData.last_name]);
 
-  const handleSubmit = async () => {
-    if (!id || !customer) return;
-
-    try {
-      setIsSaving(true);
-      await updateCustomer(customer.id, formData);
-      
-      toaster.create({
-        title: 'Customer updated successfully',
-        type: 'success',
-      });
-      navigate('/customers');
-    } catch (err) {
-      toaster.create({
-        title: 'Failed to update customer',
-        description: 'Please try again',
-        type: 'error',
-      });
-    } finally {
-      setIsSaving(false);
-    }
+  const handleSubmit = () => {
+    if (!customer) return;
+    updateCustomer.mutate({ id: customer.id, data: formData }, { onSuccess: () => navigate('/customers') });
   };
 
   const handleCancel = () => {
@@ -244,8 +225,8 @@ export const EditCustomerPage = () => {
                   </Text>
                   <Input
                     placeholder="Acme Corporation"
-                    value={formData.company}
-                    onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                    value={formData.company_name}
+                    onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
                     size="md"
                   />
                 </VStack>

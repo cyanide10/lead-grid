@@ -55,23 +55,10 @@ fun IssuesScreen(
         activeProfile = profileState.activeProfile,
         isSwitchingProfile = profileState.isSwitching,
         onProfileSelected = { profile ->
-            profileViewModel.switchProfile(
-                profileId = profile.id,
-                onSuccess = { user ->
-                    val primaryProfile = user.primaryProfile ?: profile
-                    val newMode = when (primaryProfile.profileType) {
-                        "vendor", "employee" -> ActiveMode.VENDOR
-                        else -> ActiveMode.CLIENT
-                    }
-                    UserSession.activeMode = newMode
-                    activeMode = newMode
-                    when (primaryProfile.profileType) {
-                        "customer" -> onNavigate("client-dashboard")
-                        else -> onNavigate("dashboard")
-                    }
-                },
-                onError = { }
-            )
+            profileViewModel.switchProfile(profile.id) {
+                activeMode = UserSession.activeMode
+                onNavigate(UserSession.homeRoute)
+            }
         },
         title = "Issues",
         activeMode = activeMode,
@@ -100,7 +87,6 @@ fun IssuesScreen(
             if (activeMode == ActiveMode.CLIENT) {
                 // Customer view - can create and view their own issues
                 CustomerIssuesListScreen(
-                    organizationId = UserSession.currentProfile?.organizationId ?: 0,
                     onNavigateToCreate = { onNavigate("customer-create-issue") },
                     onNavigateToDetail = { issueId -> onNavigate("customer-issue-detail/$issueId") },
                     onNavigateBack = onBack

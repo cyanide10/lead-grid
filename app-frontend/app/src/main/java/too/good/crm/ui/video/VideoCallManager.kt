@@ -2,7 +2,6 @@ package too.good.crm.ui.video
 
 import android.util.Log
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,7 +11,9 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import too.good.crm.data.Resource
-import too.good.crm.data.models.VideoCallSession
+import too.good.crm.data.model.CallStatus
+import too.good.crm.data.model.CallType
+import too.good.crm.data.model.VideoCallSession
 import too.good.crm.data.repository.VideoRepository
 import androidx.compose.runtime.State
 
@@ -25,13 +26,10 @@ object GlobalCallState {
     val currentCall: State<VideoCallSession?> = _currentCall
     
     fun setCall(call: VideoCallSession?) {
-        Log.d("GlobalCallState", "Setting call: ${call?.id} status: ${call?.status} initiator: ${call?.initiator} recipient: ${call?.recipient}")
         _currentCall.value = call
-        Log.d("GlobalCallState", "Call state updated. Current value: ${_currentCall.value?.id}")
     }
     
     fun clearCall() {
-        Log.d("GlobalCallState", "Clearing call")
         _currentCall.value = null
     }
 }
@@ -62,7 +60,6 @@ fun VideoCallManager(
             while (true) {
                 try {
                     videoRepository.sendHeartbeat()
-                    Log.d("VideoCallManager", "Heartbeat sent")
                 } catch (e: Exception) {
                     Log.e("VideoCallManager", "Heartbeat error", e)
                 }
@@ -86,12 +83,11 @@ fun VideoCallManager(
                             lastCallId = call.id
                             
                             // Show notification for incoming calls
-                            if (call.status == too.good.crm.data.models.CallStatus.PENDING 
+                            if (call.status == CallStatus.PENDING 
                                 && currentUserId != null 
                                 && call.recipient == currentUserId) {
                                 val callerName = call.initiatorName
                                 onShowToast("Incoming call from $callerName")
-                                Log.d("VideoCallManager", "Incoming call from $callerName")
                             }
                         } else if (call != null && call.id == lastCallId) {
                             // Update existing call status (but don't clear if call becomes null)
@@ -114,14 +110,7 @@ fun VideoCallManager(
     // Render video call window if there's an active call
     val callSession = currentCall // Create local variable for smart cast
     
-    Log.d("VideoCallManager", "=== RENDER CHECK ===")
-    Log.d("VideoCallManager", "currentCall exists: ${callSession != null}")
-    Log.d("VideoCallManager", "currentCall ID: ${callSession?.id}")
-    Log.d("VideoCallManager", "currentUserId: $currentUserId")
-    Log.d("VideoCallManager", "Will render: ${callSession != null && currentUserId != null}")
-    
     if (callSession != null && currentUserId != null) {
-        Log.d("VideoCallManager", "✅ RENDERING VideoCallWindow for call ${callSession.id}, status: ${callSession.status}")
         VideoCallWindow(
             callSession = callSession,
             currentUserId = currentUserId,
@@ -162,74 +151,28 @@ fun VideoCallManager(
             }
         )
     }
-    
-    // Cleanup on dispose
-    DisposableEffect(Unit) {
-        onDispose {
-            Log.d("VideoCallManager", "VideoCallManager disposed")
-        }
-    }
 }
 
 /**
  * Helper function to initiate a call from anywhere in the app
  */
 object VideoCallHelper {
-    private var videoRepository: VideoRepository? = null
+    private val videoRepository = VideoRepository()
     
-    fun initialize() {
-        videoRepository = VideoRepository()
-    }
+    suspend fun initiateCall(recipientId: Int, callType: CallType = CallType.VIDEO): Resource<VideoCallSession> =
+        videoRepository.initiateCall(recipientId, callType).also(::show)
     
-    suspend fun initiateCall(
-        recipientId: Int,
-        callType: too.good.crm.data.models.CallType = too.good.crm.data.models.CallType.VIDEO
-    ): Resource<VideoCallSession> {
-        val repo = videoRepository ?: run {
-            initialize()
-            videoRepository!!
-        }
-        Log.d("VideoCallHelper", "🔵 Initiating call to user $recipientId")
-        val result = repo.initiateCall(recipientId, callType)
-        
-        Log.d("VideoCallHelper", "🔵 Call result: ${if (result is Resource.Success) "SUCCESS" else "ERROR"}")
-        
-        // Update global state on success so VideoCallManager shows the UI immediately
+    suspend fun initiateCallByEmail(email: String, callType: CallType = CallType.VIDEO): Resource<VideoCallSession> =
+        videoRepository.initiateCallByEmail(email, callType).also(::show)
+    
+    /**
+     * Update global state on success so VideoCallManager shows the UI immediately
+     */
+    private fun show(result: Resource<VideoCallSession>) {
         if (result is Resource.Success) {
-            Log.d("VideoCallHelper", "🔵 Setting GlobalCallState with call ID: ${result.data?.id}")
-            Log.d("VideoCallHelper", "🔵 Call details - status: ${result.data?.status}, initiator: ${result.data?.initiator}, recipient: ${result.data?.recipient}")
             GlobalCallState.setCall(result.data)
-            Log.d("VideoCallHelper", "🔵 GlobalCallState updated. Current value: ${GlobalCallState.currentCall.value?.id}")
         } else if (result is Resource.Error) {
-            Log.e("VideoCallHelper", "🔴 Call failed: ${result.message}")
+            Log.e("VideoCallHelper", "Call failed: ${result.message}")
         }
-        
-        return result
-    }
-    
-    suspend fun initiateCallByEmail(
-        email: String,
-        callType: too.good.crm.data.models.CallType = too.good.crm.data.models.CallType.VIDEO
-    ): Resource<VideoCallSession> {
-        val repo = videoRepository ?: run {
-            initialize()
-            videoRepository!!
-        }
-        Log.d("VideoCallHelper", "🔵 Initiating call to email $email")
-        val result = repo.initiateCallByEmail(email, callType)
-        
-        Log.d("VideoCallHelper", "🔵 Call result: ${if (result is Resource.Success) "SUCCESS" else "ERROR"}")
-        
-        // Update global state on success so VideoCallManager shows the UI immediately
-        if (result is Resource.Success) {
-            Log.d("VideoCallHelper", "🔵 Setting GlobalCallState with call ID: ${result.data?.id}")
-            Log.d("VideoCallHelper", "🔵 Call details - status: ${result.data?.status}, initiator: ${result.data?.initiator}, recipient: ${result.data?.recipient}")
-            GlobalCallState.setCall(result.data)
-            Log.d("VideoCallHelper", "🔵 GlobalCallState updated. Current value: ${GlobalCallState.currentCall.value?.id}")
-        } else if (result is Resource.Error) {
-            Log.e("VideoCallHelper", "🔴 Call failed: ${result.message}")
-        }
-        
-        return result
     }
 }

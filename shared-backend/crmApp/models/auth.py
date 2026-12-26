@@ -83,10 +83,14 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampedModel):
     
     @property
     def full_name(self):
-        """Return the user's full name if available."""
-        if self.first_name and self.last_name:
-            return f"{self.first_name} {self.last_name}"
-        return self.username
+        """The user's name, or their username if they haven't given one."""
+        return ' '.join(filter(None, [self.first_name, self.last_name])) or self.username
+    
+    @property
+    def is_administrator(self):
+        """Superusers and staff may do everything, in every organization."""
+        return self.is_superuser or self.is_staff
+    
     def is_employee(self, organization_id=None):
         """Check if user has employee profile."""
         return self.has_profile_type('employee', organization_id)

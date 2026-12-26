@@ -1,6 +1,5 @@
 package too.good.crm.data.api
 
-import retrofit2.Response
 import retrofit2.http.*
 import too.good.crm.data.model.CreateCustomerRequest
 import too.good.crm.data.model.Customer
@@ -57,7 +56,7 @@ interface CustomerApiService {
         @Query("page") page: Int? = null,
         @Query("page_size") pageSize: Int? = null,
         @Query("ordering") ordering: String? = null
-    ): Response<PaginatedResponse<Customer>>
+    ): PaginatedResponse<Customer>
 
     /**
      * Create new customer
@@ -69,7 +68,7 @@ interface CustomerApiService {
     @POST("customers/")
     suspend fun createCustomer(
         @Body request: CreateCustomerRequest
-    ): Response<Customer>
+    ): Customer
 
     /**
      * Get single customer by ID
@@ -81,7 +80,7 @@ interface CustomerApiService {
     @GET("customers/{id}/")
     suspend fun getCustomer(
         @Path("id") id: Int
-    ): Response<Customer>
+    ): Customer
 
     /**
      * Full update customer (PUT - all fields required)
@@ -98,7 +97,7 @@ interface CustomerApiService {
     suspend fun updateCustomer(
         @Path("id") id: Int,
         @Body request: CreateCustomerRequest
-    ): Response<Customer>
+    ): Customer
 
     /**
      * Partial update customer (PATCH - only changed fields)
@@ -115,7 +114,7 @@ interface CustomerApiService {
     suspend fun patchCustomer(
         @Path("id") id: Int,
         @Body request: CreateCustomerRequest
-    ): Response<Customer>
+    ): Customer
 
     /**
      * Delete customer
@@ -127,7 +126,7 @@ interface CustomerApiService {
     @DELETE("customers/{id}/")
     suspend fun deleteCustomer(
         @Path("id") id: Int
-    ): Response<Unit>
+    )
     
     /**
      * Get customer statistics
@@ -139,5 +138,5 @@ interface CustomerApiService {
      * @return Response with customer stats
      */
     @GET("customers/stats/")
-    suspend fun getCustomerStats(): Response<Map<String, Any>>
+    suspend fun getCustomerStats(): Map<String, Any>
 }

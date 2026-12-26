@@ -23,7 +23,7 @@ export interface Customer {
   email: string;
   phone: string;
   company: string;
-  status: 'active' | 'inactive' | 'pending';
+  status: 'active' | 'inactive' | 'prospect' | 'vip';
   totalValue: number;
   lastContact: string;
   avatar?: string;

@@ -452,7 +452,6 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS('-' * 80))
         
         from crmApp.services.jitsi_service import JitsiService
-        import uuid
         
         jitsi_service = JitsiService()
         jitsi_service.jitsi_server = jitsi_server

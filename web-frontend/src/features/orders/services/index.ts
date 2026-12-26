@@ -4,5 +4,5 @@
  */
 
 export { orderService } from './order.service';
-export type { Order, CreateOrderData, UpdateOrderData, OrderFilters, OrderStatus } from './order.service';
+export type { Order, CreateOrderData, UpdateOrderData, OrderFilters, OrderStatus } from '@/types/order.types';
 

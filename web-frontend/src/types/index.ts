@@ -42,6 +42,7 @@ export interface Customer {
   email: string;
   phone?: string;
   organization?: string;
+  vendor_organizations?: CustomerOrganization[];
   company_name?: string;
   company?: string;
   job_title?: string;
@@ -65,6 +66,17 @@ export interface Customer {
   deals?: Deal[];
   activities?: Activity[];
   tags?: Tag[];
+}
+
+/** A customer's relationship with one of the organizations that they buy from. */
+export interface CustomerOrganization {
+  id: number;
+  customer: number;
+  customer_name: string;
+  organization: number;
+  organization_name: string;
+  relationship_status: string;
+  relationship_started: string;
 }
 
 export interface CustomerNote {

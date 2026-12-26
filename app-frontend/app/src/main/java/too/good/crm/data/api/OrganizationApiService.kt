@@ -1,6 +1,5 @@
 package too.good.crm.data.api
 
-import retrofit2.Response
 import retrofit2.http.*
 import too.good.crm.data.model.Organization
 import too.good.crm.data.model.OrganizationListResponse
@@ -21,7 +20,7 @@ interface OrganizationApiService {
         @Query("page") page: Int? = null,
         @Query("page_size") pageSize: Int? = null,
         @Query("search") search: String? = null
-    ): Response<OrganizationListResponse>
+    ): OrganizationListResponse
     
     /**
      * Get all organizations in database (for customers raising issues)
@@ -29,7 +28,7 @@ interface OrganizationApiService {
      * Returns all organizations for customers, filtered for other profile types
      */
     @GET("organizations/all_organizations/")
-    suspend fun getAllOrganizationsForIssues(): Response<List<Organization>>
+    suspend fun getAllOrganizationsForIssues(): List<Organization>
     
     /**
      * Get single organization
@@ -38,13 +37,5 @@ interface OrganizationApiService {
     @GET("organizations/{id}/")
     suspend fun getOrganization(
         @Path("id") id: Int
-    ): Response<Organization>
-    
-    /**
-     * Get organizations for current user (customer)
-     * GET /api/client/organizations/
-     * Returns organizations the customer belongs to via CustomerOrganization
-     */
-    @GET("client/organizations/")
-    suspend fun getCustomerOrganizations(): Response<List<Organization>>
+    ): Organization
 }

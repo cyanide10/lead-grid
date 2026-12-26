@@ -10,21 +10,21 @@ Users can ask about CRM data, or change it, in plain language. The assistant run
 
 ## How it works
 
-`crmApp/services/gemini_service.py`:
+`crmApp/services/gemini_service.py` holds the conversation. What Gemini is told and can do is in `crmApp/services/gemini/`:
 
-1. Loads the user's profile, organization, roles and permissions.
-2. Builds a system prompt from them (`_build_system_prompt`).
-3. Gives Gemini about 40 tools (`_create_crm_tools`) covering customers, leads, deals, issues, activities, orders, staff and roles.
-4. Streams the answer to the web and Android apps as server-sent events. Telegram gets it as messages.
-5. Saves the conversation in `GeminiConversation`.
+1. `user_context.py` loads the user's profile, organization, roles and permissions.
+2. `system_prompt.py` builds the system prompt from them.
+3. `tools/` has about 40 tools, one file per area, for customers, leads, deals, issues, activities, orders, staff and roles.
+4. The answer is streamed to the web and Android apps as server-sent events. Telegram gets it as messages.
+5. The conversation is saved in `GeminiConversation`. The web app opens it again after a reload.
 
-Tools check the user's permissions and only return data from their organization.
+Tools only return data from the user's organization, and check the same permissions as the API. Customers only get their own data. The permission a tool needs is set in its `@tool(...)`.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/gemini/chat/` | Send a message; streams the reply |
 | `GET /api/gemini/conversations/` | List saved conversations |
-| `GET /api/gemini/conversations/<id>/` | Open one. Broken: returns 405, see [Known issues](../known-issues.md) |
+| `GET /api/gemini/conversations/<id>/` | Open one |
 | `DELETE /api/gemini/conversations/<id>/` | Delete one |
 | `GET /api/gemini/status/` | Check configuration |
 
@@ -42,8 +42,8 @@ python mcp_server.py
 
 - It uses the stdio transport. `.vscode/mcp.json` is a ready-made configuration.
 - **No user is set when it runs on its own**, so tools that check permissions refuse with "No user context available". It needs a way to sign in before it is useful to external clients.
-- `asgi.py` also mounts it at `/mcp` if `django-mcp` is installed, but that package currently conflicts with the others.
+- `asgi.py` also mounts it at `/mcp` if `django-mcp` is installed. It isn't in `requirements.txt`, because it needs an older version of `mcp`.
 
 ## Two sets of tools
 
-The Gemini tools and the MCP tools are separate implementations of the same operations. `mcp_proxy.py` was meant to connect them, but nothing uses it, and its tool lookup finds no tools with the installed FastMCP version. When changing a tool, check both places, or merge them as part of the rework.
+The Gemini tools and the MCP tools are separate implementations of the same operations. What they share, such as moving a lead or inviting an employee, is in `crmApp/services/`. `mcp_proxy.py` was meant to connect them, but nothing uses it, and its tool lookup finds no tools with the installed FastMCP version. When changing a tool, check both places, or merge them as part of the rework.

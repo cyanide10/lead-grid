@@ -1,6 +1,6 @@
 import { SimpleGrid } from '@chakra-ui/react';
 import { StatCard } from '@/components/dashboard';
-import type { LeadStats as DashboardLeadStats } from '../../types/lead.types';
+import type { LeadStats as DashboardLeadStats } from '@/types/lead.types';
 import { 
   FiTrendingUp,
   FiUsers, 

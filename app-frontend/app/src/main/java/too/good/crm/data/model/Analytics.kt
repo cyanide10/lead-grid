@@ -120,7 +120,7 @@ data class EmployeePerformance(
  * Employee Performance Response
  */
 data class EmployeePerformanceResponse(
-    @SerializedName("performance_data")
+    @SerializedName("employee_performance")
     val performanceData: List<EmployeePerformance>
 )
 
@@ -134,14 +134,18 @@ data class TopPerformer(
     @SerializedName("employee_name")
     val employeeName: String,
 
-    @SerializedName("metric")
-    val metric: String,
+    // The value of the metric that was asked for
+    @SerializedName("metric_value")
+    val metricValue: Double,
 
-    @SerializedName("value")
-    val value: Double,
+    @SerializedName("total_revenue")
+    val totalRevenue: Double,
 
-    @SerializedName("rank")
-    val rank: Int
+    @SerializedName("won_deals")
+    val wonDeals: Int,
+
+    @SerializedName("converted_leads")
+    val convertedLeads: Int
 )
 
 /**
@@ -156,30 +160,21 @@ data class TopPerformersResponse(
  * Quick Stats Model
  */
 data class QuickStats(
-    @SerializedName("today_leads")
-    val todayLeads: Int,
+    @SerializedName("total_customers")
+    val totalCustomers: Int,
 
-    @SerializedName("today_deals")
-    val todayDeals: Int,
+    @SerializedName("total_leads")
+    val totalLeads: Int,
 
-    @SerializedName("today_revenue")
-    val todayRevenue: Double,
+    @SerializedName("total_deals")
+    val totalDeals: Int,
 
-    @SerializedName("this_week_leads")
-    val thisWeekLeads: Int,
+    @SerializedName("active_deals")
+    val activeDeals: Int,
 
-    @SerializedName("this_week_deals")
-    val thisWeekDeals: Int,
+    @SerializedName("won_deals")
+    val wonDeals: Int,
 
-    @SerializedName("this_week_revenue")
-    val thisWeekRevenue: Double,
-
-    @SerializedName("this_month_leads")
-    val thisMonthLeads: Int,
-
-    @SerializedName("this_month_deals")
-    val thisMonthDeals: Int,
-
-    @SerializedName("this_month_revenue")
-    val thisMonthRevenue: Double
+    @SerializedName("total_revenue")
+    val totalRevenue: Double
 )

@@ -4,9 +4,20 @@ Helper functions for parsing and formatting Telegram messages
 """
 import re
 import logging
-from typing import Optional, Dict, Any, Tuple
+from html import escape
+from typing import Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
+
+# Words that are shown as emojis in the assistant's answers
+EMOJIS = {
+    '✅': 'success|successful|completed|done',
+    '❌': 'error|failed|failure',
+    '⚠️': 'warning|caution',
+    'ℹ️': 'info|information',
+}
+# Not inside an address, such as info@example.com
+EMOJI_WORD = r'(?<![\w@./-])({})(?![\w@/-]|\.\w)'
 
 
 def parse_telegram_update(update: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -176,53 +187,16 @@ def truncate_message(text: str, max_length: int = 4000) -> str:
 
 def format_crm_response_for_telegram(response: str) -> str:
     """
-    Format Gemini/CRM response for Telegram display.
-    Adds emojis, formatting, and makes it Telegram-friendly.
-    
-    Args:
-        response: Raw response from Gemini
-        
-    Returns:
-        Formatted response for Telegram
+    Format an answer of the assistant for Telegram: emojis, bullet points,
+    and nothing that Telegram would take for HTML.
     """
-    # Basic formatting
     text = response.strip()
+    for emoji, words in EMOJIS.items():
+        text = re.sub(EMOJI_WORD.format(words), emoji, text, flags=re.IGNORECASE)
     
-    # Replace common patterns with emojis (using re.IGNORECASE flag instead of inline (?i))
-    text = re.sub(r'\b(success|successful|completed|done)\b', '✅', text, flags=re.IGNORECASE)
-    text = re.sub(r'\b(error|failed|failure)\b', '❌', text, flags=re.IGNORECASE)
-    text = re.sub(r'\b(warning|caution)\b', '⚠️', text, flags=re.IGNORECASE)
-    text = re.sub(r'\b(info|information)\b', 'ℹ️', text, flags=re.IGNORECASE)
-    
-    # Format lists
-    lines = text.split('\n')
-    formatted_lines = []
-    
-    for line in lines:
-        line = line.strip()
-        if not line:
-            formatted_lines.append('')
-            continue
-        
-        # Format bullet points
-        if line.startswith('- ') or line.startswith('* '):
-            line = '• ' + line[2:]
-        
-        # Format numbered lists
-        numbered_match = re.match(r'^(\d+)\.\s+(.+)$', line)
-        if numbered_match:
-            number = numbered_match.group(1)
-            content = numbered_match.group(2)
-            line = f"{number}. {content}"
-        
-        formatted_lines.append(line)
-    
-    text = '\n'.join(formatted_lines)
-    
-    # Truncate if too long
-    text = truncate_message(text)
-    
-    return text
+    lines = [line.strip() for line in text.split('\n')]
+    text = '\n'.join('• ' + line[2:] if line.startswith(('- ', '* ')) else line for line in lines)
+    return escape(truncate_message(text), quote=False)
 
 
 def create_command_help_message() -> str:

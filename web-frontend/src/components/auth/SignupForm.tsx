@@ -10,7 +10,7 @@ import {
   Link,
   HStack,
 } from "@chakra-ui/react";
-import { Toaster, toaster } from "../ui/toaster";
+import { toaster } from "../ui/toaster";
 import { Field } from "../ui/field";
 import { FiEye, FiEyeOff } from "react-icons/fi";
 import { useAuth } from "@/hooks";
@@ -152,7 +152,6 @@ const SignupForm = () => {
 
   return (
     <>
-      <Toaster />
       <VStack gap={4} w="full">
         {/* Logo */}
         <Box textAlign="center">

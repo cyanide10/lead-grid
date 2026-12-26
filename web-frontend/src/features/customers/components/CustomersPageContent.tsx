@@ -9,7 +9,7 @@ import {
 } from './index';
 import { PageHeader, StandardButton } from '@/components/common';
 import { usePermissions } from '@/contexts/PermissionContext';
-import type { MappedCustomer, CustomerStats as Stats } from '@/hooks/useCustomersPage';
+import type { MappedCustomer, CustomerStats as Stats } from '../hooks/useCustomersPage';
 
 /**
  * Props for CustomersPageContent component

@@ -5,9 +5,10 @@ Provides tools for creating roles, managing permissions, and assigning roles to 
 
 import logging
 from typing import Optional, List, Dict, Any
-from crmApp.models import Role, Permission, RolePermission, UserRole, Employee, User
-from crmApp.serializers import RoleSerializer, PermissionSerializer
-from django.db import transaction
+from crmApp.models import Role, Permission, RolePermission, UserRole, Employee, Organization
+from crmApp.serializers import EmployeeSerializer, RoleSerializer, PermissionSerializer
+from crmApp.services import employee_invitation
+from django.utils import timezone
 from django.utils.text import slugify
 from asgiref.sync import sync_to_async
 
@@ -46,151 +47,32 @@ def register_role_management_tools(mcp):
             try:
                 mcp.check_permission('employee', 'create')
                 org_id = mcp.get_organization_id()
-                user_id = mcp.get_user_id()
                 
                 if not org_id:
                     return {"error": "No organization context found"}
                 
-                from crmApp.models import User, UserOrganization, UserProfile, Organization
-                from django.utils.crypto import get_random_string
-                from django.utils import timezone
+                if role_id and not Role.objects.filter(id=role_id, organization_id=org_id).exists():
+                    return {"error": f"Role with ID {role_id} not found in your organization"}
                 
-                organization = Organization.objects.get(id=org_id)
-                
-                # Check if user already exists
-                existing_user = User.objects.filter(email=email).first()
-                user_created = False
-                
-                try:
-                    with transaction.atomic():
-                        if existing_user:
-                            # User exists - check if already an employee in this organization
-                            existing_employee = Employee.objects.filter(
-                                organization=organization,
-                                user=existing_user
-                            ).first()
-                            
-                            if existing_employee:
-                                return {"error": f"{existing_user.full_name} is already an employee in this organization"}
-                            
-                            user = existing_user
-                            
-                            # Link user to organization if not already linked
-                            user_org_link, created = UserOrganization.objects.get_or_create(
-                                user=user,
-                                organization=organization,
-                                defaults={
-                                    'is_owner': False,
-                                    'is_active': True
-                                }
-                            )
-                            
-                            if not created and not user_org_link.is_active:
-                                user_org_link.is_active = True
-                                user_org_link.save()
-                            
-                            # Create or update UserProfile
-                            user_profile, profile_created = UserProfile.objects.get_or_create(
-                                user=user,
-                                profile_type='employee',
-                                defaults={
-                                    'organization': organization,
-                                    'is_primary': False,
-                                    'status': 'active',
-                                    'activated_at': timezone.now()
-                                }
-                            )
-                            
-                            if not profile_created:
-                                user_profile.organization = organization
-                                user_profile.status = 'active'
-                                if not user_profile.activated_at:
-                                    user_profile.activated_at = timezone.now()
-                                user_profile.deactivated_at = None
-                                user_profile.save()
-                            
-                            message = f'Existing user {user.full_name} added as employee'
-                            
-                        else:
-                            # Create new user
-                            username = email.split('@')[0]
-                            if User.objects.filter(username=username).exists():
-                                username = f"{username}_{get_random_string(4)}"
-                            
-                            temp_password = get_random_string(12)
-                            
-                            user = User.objects.create_user(
-                                username=username,
-                                email=email,
-                                password=temp_password,
-                                first_name=first_name,
-                                last_name=last_name,
-                                phone=phone
-                            )
-                            
-                            user_created = True
-                            
-                            # Link user to organization
-                            UserOrganization.objects.create(
-                                user=user,
-                                organization=organization,
-                                is_owner=False,
-                                is_active=True
-                            )
-                            
-                            # Create UserProfile
-                            user_profile = UserProfile.objects.create(
-                                user=user,
-                                organization=organization,
-                                profile_type='employee',
-                                is_primary=False,
-                                status='active',
-                                activated_at=timezone.now()
-                            )
-                            
-                            message = f'New user created and invited as employee'
-                        
-                        # Create Employee record
-                        employee_data = {
-                            'organization': organization,
-                            'user': user,
-                            'first_name': first_name,
-                            'last_name': last_name,
-                            'email': email,
-                            'phone': phone,
-                            'department': department,
-                            'job_title': job_title,
-                            'status': 'active',
-                            'hire_date': timezone.now().date()
-                        }
-                        
-                        # Assign role if provided
-                        if role_id:
-                            try:
-                                role = Role.objects.get(id=role_id, organization=organization)
-                                employee_data['role'] = role
-                            except Role.DoesNotExist:
-                                return {"error": f"Role with ID {role_id} not found in your organization"}
-                        
-                        employee = Employee.objects.create(**employee_data)
-                        
-                        from crmApp.serializers import EmployeeSerializer
-                        serializer = EmployeeSerializer(employee)
-                        
-                        logger.info(f"Invited employee {employee.id} ({email}) to org {org_id}")
-                        
-                        return {
-                            "success": True,
-                            "message": message,
-                            "employee": serializer.data,
-                            "user_created": user_created
-                        }
-                        
-                except Exception as e:
-                    logger.error(f"Error inviting employee: {str(e)}", exc_info=True)
-                    return {"error": f"Failed to invite employee: {str(e)}"}
-                    
-            except PermissionError as e:
+                invitation = employee_invitation.invite_employee(
+                    Organization.objects.get(id=org_id),
+                    email=email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    phone=phone,
+                    department=department,
+                    job_title=job_title,
+                    role_id=role_id or None,
+                    hire_date=timezone.now().date(),
+                )
+                logger.info(f"Invited employee {invitation.employee.id} to org {org_id}")
+                return {
+                    "success": True,
+                    "message": invitation.message,
+                    "employee": EmployeeSerializer(invitation.employee).data,
+                    "user_created": invitation.user_created,
+                }
+            except (PermissionError, employee_invitation.InvitationError) as e:
                 return {"error": str(e)}
             except Exception as e:
                 logger.error(f"Error inviting employee: {str(e)}", exc_info=True)
@@ -419,6 +301,9 @@ def register_role_management_tools(mcp):
                 
                 employee = Employee.objects.get(id=employee_id, organization_id=org_id)
                 role = Role.objects.get(id=role_id, organization_id=org_id)
+                if employee.user_id == mcp.get_user_id():
+                    # As in EmployeeViewSet: roles are for others to give
+                    mcp.check_permission('role', 'update')
                 
                 # Update employee's primary role
                 employee.role = role

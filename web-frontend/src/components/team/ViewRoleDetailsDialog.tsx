@@ -22,19 +22,12 @@ import {
   DialogCloseTrigger,
 } from '@/components/ui/dialog';
 import { FiCheckCircle, FiUser } from 'react-icons/fi';
-import { roleService, type Role, type Permission } from '@/services';
+import { roleService, type Role, type RoleUser, type Permission } from '@/services/role.service';
 
 interface ViewRoleDetailsDialogProps {
   isOpen: boolean;
   onClose: () => void;
   role: Role | null;
-}
-
-interface RoleUser {
-  id: number;
-  email: string;
-  full_name: string;
-  source: 'user_role' | 'employee_role';
 }
 
 export const ViewRoleDetailsDialog = ({ 
@@ -57,14 +50,14 @@ export const ViewRoleDetailsDialog = ({
 
     setIsLoading(true);
     try {
-      const [perms, usersData] = await Promise.all([
+      const [perms, roleUsers] = await Promise.all([
         roleService.getRolePermissions(role.id),
         roleService.getRoleUsers(role.id),
       ]);
       
       setPermissions(perms);
-      setUsers(usersData.users || []);
-    } catch (error: any) {
+      setUsers(roleUsers);
+    } catch (error) {
       console.error('Error fetching role details:', error);
     } finally {
       setIsLoading(false);
